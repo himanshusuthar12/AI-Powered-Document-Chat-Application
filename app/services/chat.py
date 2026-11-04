@@ -9,7 +9,7 @@ from fastapi import HTTPException, status
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from app.services.cost import estimate_cost
-from app.services.providers import create_chat_model
+from app.services.providers import LOCAL_MODEL, LOCAL_PROVIDER, create_chat_model
 from app.services.vectorstore import VectorStoreError, search
 
 logger = logging.getLogger(__name__)
@@ -54,6 +54,28 @@ def _usage(result) -> tuple[int, int, bool]:
     input_tokens = input_tokens or int(token_usage.get("prompt_tokens", 0) or 0)
     output_tokens = output_tokens or int(token_usage.get("completion_tokens", 0) or 0)
     return input_tokens, output_tokens, not (input_tokens and output_tokens)
+
+
+def _local_answer(sources: list[tuple]) -> str:
+    """Return the closest document passages without calling an external LLM."""
+    if len(sources) == 1:
+        intro = "The closest matching passage from your documents:"
+    else:
+        intro = "The closest matching passages from your documents:"
+
+    lines: list[str] = []
+    for index, (document, _score) in enumerate(sources[:3], start=1):
+        metadata = document.metadata
+        snippet = " ".join(document.page_content.split())
+        if len(snippet) > 420:
+            snippet = snippet[:420].rstrip() + "…"
+        location = ""
+        if metadata.get("page_number"):
+            location += f", page {metadata['page_number']}"
+        if metadata.get("section"):
+            location += f", {metadata['section']}"
+        lines.append(f"{index}. {snippet} ({metadata.get('filename', 'document')}{location})")
+    return intro + "\n\n" + "\n\n".join(lines)
 
 
 def _citations(sources: list[tuple]) -> list[dict]:
@@ -110,6 +132,21 @@ def answer(
             f"[Source {index}: {metadata.get('filename', 'document')}{location}]\n{document.page_content}"
         )
     context = "\n\n".join(context_blocks)
+
+    if provider == LOCAL_PROVIDER:
+        cost = estimate_cost(provider, LOCAL_MODEL, 0, 0)
+        return {
+            "response": _local_answer(sources),
+            "citations": _citations(sources),
+            "provider": provider,
+            "model_name": LOCAL_MODEL,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "response_time": round(time.perf_counter() - started, 3),
+            "estimated_cost": cost.amount,
+            "cost_currency": cost.currency,
+            "usage_estimated": False,
+        }
 
     llm = create_chat_model(provider, model_name)
     try:

@@ -65,7 +65,7 @@ def query_history(
     conditions = []
     if user_id is not None:
         conditions.append(QueryRecord.user_id == user_id)
-    if provider in {"openai", "anthropic", "google"}:
+    if provider in {"local", "openai", "anthropic", "google"}:
         conditions.append(QueryRecord.provider == provider)
     if q and q.strip():
         pattern = f"%{q.strip()}%"

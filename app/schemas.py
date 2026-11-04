@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from app.core.security import validate_password_strength
 
 Role = Literal["admin", "user"]
-Provider = Literal["openai", "anthropic", "google"]
+Provider = Literal["local", "openai", "anthropic", "google"]
 
 
 class StrongPasswordMixin(BaseModel):

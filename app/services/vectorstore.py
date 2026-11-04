@@ -73,9 +73,6 @@ def _save_atomic(store, path: Path) -> None:
         for file in temp_path.iterdir():
             if file.is_file():
                 file.replace(path / file.name)
-        for stale in ("index.faiss", "index.pkl"):
-            if not (temp_path / stale).exists():
-                (path / stale).unlink(missing_ok=True)
     finally:
         shutil.rmtree(temp_path, ignore_errors=True)
 
