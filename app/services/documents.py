@@ -69,7 +69,9 @@ def validate_upload(filename: str, content: bytes) -> str:
     if not content:
         raise DocumentProcessingError("The uploaded file is empty")
     if len(content) > settings.max_upload_mb * 1024 * 1024:
-        raise DocumentProcessingError(f"File exceeds the {settings.max_upload_mb} MB limit")
+        raise DocumentProcessingError(
+            f"File exceeds the {settings.max_upload_mb} MB limit"
+        )
 
     if extension == ".pdf":
         if not content.startswith(b"%PDF-"):
@@ -83,11 +85,17 @@ def validate_upload(filename: str, content: bytes) -> str:
         with zipfile.ZipFile(io.BytesIO(content)) as archive:
             names = set(archive.namelist())
             if required_part not in names or "[Content_Types].xml" not in names:
-                raise DocumentProcessingError("The file does not match its declared Office format")
+                raise DocumentProcessingError(
+                    "The file does not match its declared Office format"
+                )
             if len(names) > 20_000:
-                raise DocumentProcessingError("The document contains too many internal files")
+                raise DocumentProcessingError(
+                    "The document contains too many internal files"
+                )
     except zipfile.BadZipFile as exc:
-        raise DocumentProcessingError("The file is not a valid Office document") from exc
+        raise DocumentProcessingError(
+            "The file is not a valid Office document"
+        ) from exc
     return SUPPORTED_EXTENSIONS[extension]
 
 
@@ -136,7 +144,11 @@ def _extract_pdf(path: Path) -> list[ExtractedSection]:
 def _extract_docx(path: Path) -> list[ExtractedSection]:
     try:
         document = WordDocument(path)
-        parts: list[str] = [paragraph.text.strip() for paragraph in document.paragraphs if paragraph.text.strip()]
+        parts: list[str] = [
+            paragraph.text.strip()
+            for paragraph in document.paragraphs
+            if paragraph.text.strip()
+        ]
         for table in document.tables:
             for row in table.rows:
                 cells = [cell.text.strip() for cell in row.cells if cell.text.strip()]
@@ -145,7 +157,9 @@ def _extract_docx(path: Path) -> list[ExtractedSection]:
         text = "\n".join(parts).strip()
         _enforce_character_limit(len(text))
         if not text:
-            raise DocumentProcessingError("No readable text was found in the Word document")
+            raise DocumentProcessingError(
+                "No readable text was found in the Word document"
+            )
         return [ExtractedSection(text=text, section="Document body")]
     except DocumentProcessingError:
         raise
@@ -162,19 +176,27 @@ def _extract_excel(path: Path) -> list[ExtractedSection]:
             for sheet in workbook.worksheets:
                 rows: list[str] = []
                 for row in sheet.iter_rows(values_only=True):
-                    values = [str(value).strip() for value in row if value is not None and str(value).strip()]
+                    values = [
+                        str(value).strip()
+                        for value in row
+                        if value is not None and str(value).strip()
+                    ]
                     if values:
                         rows.append(" | ".join(values))
                         total += sum(len(value) for value in values)
                         _enforce_character_limit(total)
                 if rows:
                     sections.append(
-                        ExtractedSection(text="\n".join(rows), section=f"Sheet: {sheet.title}")
+                        ExtractedSection(
+                            text="\n".join(rows), section=f"Sheet: {sheet.title}"
+                        )
                     )
         finally:
             workbook.close()
         if not sections:
-            raise DocumentProcessingError("No readable values were found in the spreadsheet")
+            raise DocumentProcessingError(
+                "No readable values were found in the spreadsheet"
+            )
         return sections
     except DocumentProcessingError:
         raise
@@ -214,7 +236,9 @@ def process_document(path: Path) -> list[ChunkData]:
     return split_sections(extract_sections(path))
 
 
-def replace_document_chunks(db: Session, document: Document, chunks: list[ChunkData]) -> None:
+def replace_document_chunks(
+    db: Session, document: Document, chunks: list[ChunkData]
+) -> None:
     db.execute(delete(DocumentChunk).where(DocumentChunk.document_id == document.id))
     for chunk in chunks:
         db.add(
@@ -276,7 +300,9 @@ def chunks_for_user_index(db: Session, user_id: int) -> list[LangChainDocument]:
                 metadata["page_number"] = chunk.page_number
             if chunk.section:
                 metadata["section"] = chunk.section
-            result.append(LangChainDocument(page_content=chunk.content, metadata=metadata))
+            result.append(
+                LangChainDocument(page_content=chunk.content, metadata=metadata)
+            )
     return result
 
 

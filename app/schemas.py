@@ -103,7 +103,9 @@ class ChatRequest(BaseModel):
     @classmethod
     def validate_model_name(cls, value: str) -> str:
         normalized = value.strip()
-        if not all(character.isalnum() or character in "._:-/" for character in normalized):
+        if not all(
+            character.isalnum() or character in "._:-/" for character in normalized
+        ):
             raise ValueError("Model name contains unsupported characters")
         return normalized
 

@@ -63,7 +63,9 @@ def create_user(
 ):
     email = payload.email.lower().strip()
     if db.scalar(select(User.id).where(User.email == email)):
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email is already registered")
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Email is already registered"
+        )
     user = User(
         email=email,
         password_hash=hash_password(payload.password),
@@ -85,7 +87,9 @@ def create_user(
         db.commit()
     except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email is already registered") from exc
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Email is already registered"
+        ) from exc
     db.refresh(user)
     return user
 
@@ -100,19 +104,29 @@ def update_user(
 ):
     user = db.get(User, user_id)
     if user is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
+        )
     changes = payload.model_dump(exclude_unset=True)
     if not changes:
         return user
-    if user.id == admin.id and (changes.get("role") == "user" or changes.get("is_active") is False):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="You cannot remove your own administrator access")
+    if user.id == admin.id and (
+        changes.get("role") == "user" or changes.get("is_active") is False
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="You cannot remove your own administrator access",
+        )
     if (
         user.role == "admin"
         and user.is_active
         and ("role" in changes or changes.get("is_active") is False)
         and _active_admin_count(db) <= 1
     ):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="At least one active administrator is required")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="At least one active administrator is required",
+        )
 
     for key, value in changes.items():
         setattr(user, key, value)
@@ -143,7 +157,9 @@ def reset_password(
 ):
     user = db.get(User, user_id)
     if user is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
+        )
     user.password_hash = hash_password(payload.password)
     user.token_version += 1
     _revoke_sessions(db, user.id)

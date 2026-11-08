@@ -50,7 +50,11 @@ def providers_payload() -> dict:
             }
         )
     default = next(
-        (item["id"] for item in providers if item["configured"] and item["id"] != LOCAL_PROVIDER),
+        (
+            item["id"]
+            for item in providers
+            if item["configured"] and item["id"] != LOCAL_PROVIDER
+        ),
         LOCAL_PROVIDER,
     )
     return {"providers": providers, "default_provider": default}
@@ -58,7 +62,10 @@ def providers_payload() -> dict:
 
 def resolve_model(provider: str, model_name: str) -> str:
     if provider not in PROVIDER_LABELS:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Unsupported model provider")
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Unsupported model provider",
+        )
     if provider == LOCAL_PROVIDER:
         return model_name
     if not is_configured(provider):
@@ -108,4 +115,7 @@ def create_chat_model(provider: str, model_name: str):
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=f"The server is missing the integration package for {PROVIDER_LABELS[provider]}",
         ) from exc
-    raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Unsupported model provider")
+    raise HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        detail="Unsupported model provider",
+    )

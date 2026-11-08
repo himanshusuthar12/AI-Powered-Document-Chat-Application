@@ -1,7 +1,7 @@
 """Harden sessions and persist document chunks for reliable index rebuilds."""
 
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 
 revision = "0002_hardening_and_chunks"
 down_revision = "0001_initial"
@@ -82,7 +82,12 @@ def upgrade() -> None:
     op.create_table(
         "document_chunks",
         sa.Column("id", sa.Integer(), primary_key=True),
-        sa.Column("document_id", sa.Integer(), sa.ForeignKey("documents.id", ondelete="CASCADE"), nullable=False),
+        sa.Column(
+            "document_id",
+            sa.Integer(),
+            sa.ForeignKey("documents.id", ondelete="CASCADE"),
+            nullable=False,
+        ),
         sa.Column("chunk_index", sa.Integer(), nullable=False),
         sa.Column("content", sa.Text(), nullable=False),
         sa.Column("page_number", sa.Integer(), nullable=True),
@@ -93,17 +98,25 @@ def upgrade() -> None:
             nullable=False,
             server_default=sa.text("CURRENT_TIMESTAMP"),
         ),
-        sa.UniqueConstraint("document_id", "chunk_index", name="uq_document_chunk_index"),
+        sa.UniqueConstraint(
+            "document_id", "chunk_index", name="uq_document_chunk_index"
+        ),
     )
-    op.create_index("ix_document_chunks_document_id", "document_chunks", ["document_id"])
+    op.create_index(
+        "ix_document_chunks_document_id", "document_chunks", ["document_id"]
+    )
 
     # Query history enrichment
     _add_columns(
         "query_history",
-        sa.Column("usage_estimated", sa.Boolean(), nullable=False, server_default=sa.false()),
+        sa.Column(
+            "usage_estimated", sa.Boolean(), nullable=False, server_default=sa.false()
+        ),
         sa.Column("citations_json", sa.Text(), nullable=True),
     )
-    op.execute("UPDATE query_history SET citations_json = '[]' WHERE citations_json IS NULL")
+    op.execute(
+        "UPDATE query_history SET citations_json = '[]' WHERE citations_json IS NULL"
+    )
     op.create_index("ix_query_history_provider", "query_history", ["provider"])
     op.create_index("ix_query_history_created_at", "query_history", ["created_at"])
 

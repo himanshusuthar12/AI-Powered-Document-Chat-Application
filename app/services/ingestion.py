@@ -9,12 +9,18 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.models import Document
-from app.services.documents import DocumentProcessingError, process_document, replace_document_chunks
+from app.services.documents import (
+    DocumentProcessingError,
+    chunks_for_user_index,
+    process_document,
+    replace_document_chunks,
+)
 from app.services.vectorstore import VectorStoreError, replace_user_index
-from app.services.documents import chunks_for_user_index
 
 logger = logging.getLogger(__name__)
-USER_SAFE_FAILURE = "The document could not be processed. Check that it contains selectable text."
+USER_SAFE_FAILURE = (
+    "The document could not be processed. Check that it contains selectable text."
+)
 
 
 def rebuild_user_index(db: Session, user_id: int) -> None:
@@ -45,14 +51,16 @@ def ingest_document(db: Session, document: Document) -> None:
         _mark_failed(db, document_id, str(exc))
         _best_effort_rebuild(db, owner_id)
         raise
-    except VectorStoreError as exc:
+    except VectorStoreError:
         db.rollback()
         _mark_failed(db, document_id, "The search index could not be updated.")
         _best_effort_rebuild(db, owner_id)
         raise
     except Exception as exc:
         db.rollback()
-        logger.exception("Unexpected document processing failure", extra={"document_id": document_id})
+        logger.exception(
+            "Unexpected document processing failure", extra={"document_id": document_id}
+        )
         _mark_failed(db, document_id, USER_SAFE_FAILURE)
         _best_effort_rebuild(db, owner_id)
         raise DocumentProcessingError(USER_SAFE_FAILURE) from exc
@@ -67,7 +75,10 @@ def remove_file_if_managed(stored_path: str) -> None:
     upload_root = Path(settings.upload_dir).resolve()
     path = Path(stored_path).resolve()
     if upload_root == path or upload_root not in path.parents:
-        logger.warning("Refused to delete a file outside the upload directory", extra={"path": str(path)})
+        logger.warning(
+            "Refused to delete a file outside the upload directory",
+            extra={"path": str(path)},
+        )
         return
     path.unlink(missing_ok=True)
 

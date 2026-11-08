@@ -16,12 +16,15 @@ from app.models import Document, User
 from app.schemas import DocumentOut
 from app.services.audit import record_audit
 from app.services.documents import (
-    SUPPORTED_EXTENSIONS_LIST,
     DocumentProcessingError,
     clean_filename,
     validate_upload,
 )
-from app.services.ingestion import ingest_document, rebuild_after_delete, remove_file_if_managed
+from app.services.ingestion import (
+    ingest_document,
+    rebuild_after_delete,
+    remove_file_if_managed,
+)
 from app.services.vectorstore import VectorStoreError
 
 logger = logging.getLogger(__name__)
@@ -29,9 +32,13 @@ router = APIRouter(prefix="/documents", tags=["documents"])
 
 
 def _owned_document(db: Session, user_id: int, document_id: int) -> Document:
-    document = db.scalar(select(Document).where(Document.id == document_id, Document.owner_id == user_id))
+    document = db.scalar(
+        select(Document).where(Document.id == document_id, Document.owner_id == user_id)
+    )
     if document is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Document not found"
+        )
     return document
 
 
@@ -74,7 +81,9 @@ def upload_document(
     try:
         mime_type = validate_upload(filename, content)
     except DocumentProcessingError as exc:
-        raise HTTPException(status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail=str(exc)
+        ) from exc
 
     directory = Path(settings.upload_dir).resolve() / str(user.id)
     directory.mkdir(parents=True, exist_ok=True)
@@ -114,7 +123,11 @@ def upload_document(
             "document",
             document.id,
             client_ip(request),
-            {"filename": filename, "bytes": len(content), "chunks": document.chunk_count},
+            {
+                "filename": filename,
+                "bytes": len(content),
+                "chunks": document.chunk_count,
+            },
         )
         db.commit()
         db.refresh(document)
@@ -129,7 +142,9 @@ def upload_document(
             {"filename": filename},
         )
         db.commit()
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
     return document
 
 
@@ -143,7 +158,10 @@ def reprocess_document(
 ):
     document = _owned_document(db, user.id, document_id)
     if not Path(document.stored_path).exists():
-        raise HTTPException(status_code=status.HTTP_410_GONE, detail="The stored document file is missing")
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail="The stored document file is missing",
+        )
     try:
         ingest_document(db, document)
         record_audit(
@@ -167,7 +185,9 @@ def reprocess_document(
             client_ip(request),
         )
         db.commit()
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
     return document
 
 
@@ -196,7 +216,10 @@ def delete_document(
         db.commit()
     except Exception as exc:
         db.rollback()
-        logger.exception("Could not rebuild index after document deletion", extra={"document_id": document_id})
+        logger.exception(
+            "Could not rebuild index after document deletion",
+            extra={"document_id": document_id},
+        )
         if isinstance(exc, VectorStoreError):
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

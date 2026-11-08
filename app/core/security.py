@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import jwt
 from pwdlib import PasswordHash
@@ -49,7 +49,7 @@ def verify_dummy_password(password: str) -> None:
 
 
 def create_access_token(user_id: int, token_version: int = 0) -> str:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     expires = now + timedelta(minutes=settings.access_token_minutes)
     claims = {
         "sub": str(user_id),
@@ -80,10 +80,10 @@ def hash_refresh_token(token: str) -> str:
 
 
 def refresh_expiry() -> datetime:
-    return datetime.now(timezone.utc) + timedelta(days=settings.refresh_token_days)
+    return datetime.now(UTC) + timedelta(days=settings.refresh_token_days)
 
 
 def as_utc(value: datetime | None) -> datetime | None:
     if value is None:
         return None
-    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value

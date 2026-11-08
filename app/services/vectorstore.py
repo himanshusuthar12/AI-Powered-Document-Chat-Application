@@ -154,7 +154,9 @@ def search(
         try:
             results = store.similarity_search_with_score(question, k=search_limit)
         except Exception as exc:
-            logger.exception("FAISS similarity search failed", extra={"user_id": user_id})
+            logger.exception(
+                "FAISS similarity search failed", extra={"user_id": user_id}
+            )
             raise VectorStoreError("The document index could not be searched") from exc
     if requested:
         results = [

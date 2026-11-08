@@ -30,7 +30,9 @@ def _engine_options() -> dict:
 
 
 engine = create_engine(settings.database_url, **_engine_options())
-SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
+SessionLocal = sessionmaker(
+    bind=engine, autoflush=False, autocommit=False, expire_on_commit=False
+)
 
 
 def configure_sqlite_engine(target_engine: Engine) -> None:
