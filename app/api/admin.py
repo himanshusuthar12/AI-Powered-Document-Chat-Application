@@ -12,11 +12,9 @@ from sqlalchemy.orm import Session
 from app.api.deps import admin_user
 from app.core.config import settings
 from app.core.database import get_db
-from app.models import AuditLog, QueryRecord, User
+from app.models import QueryRecord, User
 from app.schemas import (
     AnalyticsOut,
-    AuditLogOut,
-    AuditPage,
     Citation,
     HistoryItem,
     HistoryPage,
@@ -231,55 +229,3 @@ def cost_analytics(
             for day, entry in sorted(daily.items())
         ],
     }
-
-
-@router.get("/audit", response_model=AuditPage)
-def audit_logs(
-    page: int = Query(1, ge=1),
-    page_size: int = Query(25, ge=1, le=100),
-    action: str | None = Query(None, max_length=64),
-    _: User = Depends(admin_user),
-    db: Session = Depends(get_db),
-):
-    statement = select(AuditLog, User.email).outerjoin(
-        User, User.id == AuditLog.actor_id
-    )
-    count_statement = select(func.count()).select_from(AuditLog)
-    if action and action.strip():
-        statement = statement.where(AuditLog.action == action.strip())
-        count_statement = count_statement.where(AuditLog.action == action.strip())
-    total = int(db.scalar(count_statement) or 0)
-    rows = db.execute(
-        statement.order_by(AuditLog.created_at.desc())
-        .offset((page - 1) * page_size)
-        .limit(page_size)
-    ).all()
-    items = []
-    for record, email in rows:
-        details = None
-        if record.details:
-            try:
-                parsed = json.loads(record.details)
-                details = parsed if isinstance(parsed, dict) else {"value": parsed}
-            except json.JSONDecodeError:
-                details = None
-        items.append(
-            AuditLogOut(
-                id=record.id,
-                actor_id=record.actor_id,
-                actor_email=email,
-                action=record.action,
-                entity_type=record.entity_type,
-                entity_id=record.entity_id,
-                client_ip=record.client_ip,
-                details=details,
-                created_at=record.created_at,
-            )
-        )
-    return AuditPage(
-        items=items,
-        total=total,
-        page=page,
-        page_size=page_size,
-        pages=max(1, math.ceil(total / page_size)),
-    )

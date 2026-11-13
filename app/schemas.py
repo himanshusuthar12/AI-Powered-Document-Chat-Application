@@ -201,26 +201,6 @@ class AnalyticsOut(BaseModel):
     daily: list[DailyUsage]
 
 
-class AuditLogOut(BaseModel):
-    id: int
-    actor_id: int | None = None
-    actor_email: str | None = None
-    action: str
-    entity_type: str
-    entity_id: str | None = None
-    client_ip: str | None = None
-    details: dict | None = None
-    created_at: datetime
-
-
-class AuditPage(BaseModel):
-    items: list[AuditLogOut]
-    total: int
-    page: int
-    page_size: int
-    pages: int
-
-
 class Message(BaseModel):
     detail: str
 
