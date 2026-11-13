@@ -29,7 +29,9 @@ def current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
     db: Session = Depends(get_db),
 ) -> User:
-    token = credentials.credentials if credentials else request.cookies.get("access_token")
+    token = (
+        credentials.credentials if credentials else request.cookies.get("access_token")
+    )
     if not token:
         raise _unauthorized()
     try:
@@ -38,8 +40,8 @@ def current_user(
             raise _unauthorized()
         user_id = int(payload["sub"])
         token_version = int(payload.get("ver", 0))
-    except (jwt.PyJWTError, KeyError, TypeError, ValueError):
-        raise _unauthorized("Invalid or expired access token")
+    except (jwt.PyJWTError, KeyError, TypeError, ValueError) as exc:
+        raise _unauthorized("Invalid or expired access token") from exc
 
     user = db.get(User, user_id)
     if not user or not user.is_active:
@@ -51,11 +53,17 @@ def current_user(
 
 def admin_user(user: User = Depends(current_user)) -> User:
     if user.role != "admin":
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Administrator access required")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrator access required",
+        )
     return user
 
 
 def ai_user(user: User = Depends(current_user)) -> User:
     if not user.can_use_ai:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="AI access is disabled for this account")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="AI access is disabled for this account",
+        )
     return user

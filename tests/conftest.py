@@ -24,10 +24,22 @@ def client():
     test_session = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     Base.metadata.create_all(engine)
     with test_session() as db:
-        db.add_all([
-            User(email="admin@example.com", password_hash=hash_password("Admin-password-123"), role="admin", can_use_ai=True),
-            User(email="member@example.com", password_hash=hash_password("Member-password-123"), role="user", can_use_ai=False),
-        ])
+        db.add_all(
+            [
+                User(
+                    email="admin@example.com",
+                    password_hash=hash_password("Admin-password-123"),
+                    role="admin",
+                    can_use_ai=True,
+                ),
+                User(
+                    email="member@example.com",
+                    password_hash=hash_password("Member-password-123"),
+                    role="user",
+                    can_use_ai=False,
+                ),
+            ]
+        )
         db.commit()
 
     def override_get_db():

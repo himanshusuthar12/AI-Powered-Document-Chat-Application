@@ -22,7 +22,9 @@ def _security_headers(response: Response) -> None:
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "no-referrer")
-    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    response.headers.setdefault(
+        "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
+    )
     response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
     response.headers.setdefault("Cross-Origin-Resource-Policy", "same-site")
     response.headers.setdefault(
@@ -31,7 +33,9 @@ def _security_headers(response: Response) -> None:
         "script-src 'self' https://cdn.jsdelivr.net; frame-ancestors 'none'",
     )
     if settings.is_production:
-        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+        response.headers.setdefault(
+            "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
+        )
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
@@ -58,9 +62,13 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
 
         origin = request.headers.get("origin")
         if request.method in UNSAFE_METHODS and origin:
-            normalized = f"{urlsplit(origin).scheme}://{urlsplit(origin).netloc}".rstrip("/")
+            normalized = (
+                f"{urlsplit(origin).scheme}://{urlsplit(origin).netloc}".rstrip("/")
+            )
             if normalized not in self.allowed_origins:
-                response = JSONResponse({"detail": "Request origin is not allowed"}, status_code=403)
+                response = JSONResponse(
+                    {"detail": "Request origin is not allowed"}, status_code=403
+                )
                 response.headers[REQUEST_ID_HEADER] = request_id
                 _security_headers(response)
                 return response
@@ -70,14 +78,18 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
             try:
                 if int(content_length) > settings.max_request_mb * 1024 * 1024:
                     response = JSONResponse(
-                        {"detail": f"Request body exceeds the {settings.max_request_mb} MB limit"},
+                        {
+                            "detail": f"Request body exceeds the {settings.max_request_mb} MB limit"
+                        },
                         status_code=413,
                     )
                     response.headers[REQUEST_ID_HEADER] = request_id
                     _security_headers(response)
                     return response
             except ValueError:
-                response = JSONResponse({"detail": "Invalid Content-Length header"}, status_code=400)
+                response = JSONResponse(
+                    {"detail": "Invalid Content-Length header"}, status_code=400
+                )
                 response.headers[REQUEST_ID_HEADER] = request_id
                 _security_headers(response)
                 return response

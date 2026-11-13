@@ -54,7 +54,9 @@ def bootstrap_initial_admin() -> None:
             logger.info("Promoted configured ADMIN_EMAIL to administrator")
             return
         if not password:
-            logger.warning("No administrator exists. Set ADMIN_EMAIL and ADMIN_PASSWORD in .env.")
+            logger.warning(
+                "No administrator exists. Set ADMIN_EMAIL and ADMIN_PASSWORD in .env."
+            )
             return
         try:
             validate_password_strength(password)
@@ -79,17 +81,25 @@ async def lifespan(_: FastAPI):
         Path(path).mkdir(parents=True, exist_ok=True)
     try:
         if not inspect(engine).has_table("users"):
-            logger.warning("Database schema is not initialized. Run: alembic upgrade head")
+            logger.warning(
+                "Database schema is not initialized. Run: alembic upgrade head"
+            )
         else:
             with SessionLocal() as db:
-                db.execute(delete(RefreshSession).where(RefreshSession.expires_at < utc_now()))
+                db.execute(
+                    delete(RefreshSession).where(RefreshSession.expires_at < utc_now())
+                )
                 db.commit()
             bootstrap_initial_admin()
         check_database()
     except Exception:
         logger.exception("Database readiness check failed")
-    if not any([settings.openai_api_key, settings.anthropic_api_key, settings.google_api_key]):
-        logger.warning("No AI provider API key is configured; document chat will be unavailable")
+    if not any(
+        [settings.openai_api_key, settings.anthropic_api_key, settings.google_api_key]
+    ):
+        logger.warning(
+            "No AI provider API key is configured; document chat will be unavailable"
+        )
     yield
 
 
@@ -110,7 +120,9 @@ app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.add_middleware(SlowAPIMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(RequestContextMiddleware)
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.trusted_host_list or ["*"])
+app.add_middleware(
+    TrustedHostMiddleware, allowed_hosts=settings.trusted_host_list or ["*"]
+)
 if settings.https_redirect:
     app.add_middleware(HTTPSRedirectMiddleware)
 app.add_middleware(
@@ -160,7 +172,11 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
 
 @app.get("/health/live", tags=["health"])
 def liveness():
-    return {"status": "ok", "version": settings.app_version, "environment": settings.app_env}
+    return {
+        "status": "ok",
+        "version": settings.app_version,
+        "environment": settings.app_env,
+    }
 
 
 @app.get("/health/ready", tags=["health"])

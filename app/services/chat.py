@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 
 from fastapi import HTTPException, status
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from app.services.cost import estimate_cost
-from app.services.providers import create_chat_model
+from app.services.providers import LOCAL_MODEL, LOCAL_PROVIDER, create_chat_model
 from app.services.vectorstore import VectorStoreError, search
 
 logger = logging.getLogger(__name__)
@@ -56,6 +57,30 @@ def _usage(result) -> tuple[int, int, bool]:
     return input_tokens, output_tokens, not (input_tokens and output_tokens)
 
 
+def _local_answer(sources: list[tuple]) -> str:
+    """Return the closest document passages without calling an external LLM."""
+    if len(sources) == 1:
+        intro = "The closest matching passage from your documents:"
+    else:
+        intro = "The closest matching passages from your documents:"
+
+    lines: list[str] = []
+    for index, (document, _score) in enumerate(sources[:3], start=1):
+        metadata = document.metadata
+        snippet = " ".join(document.page_content.split())
+        if len(snippet) > 420:
+            snippet = snippet[:420].rstrip() + "…"
+        location = ""
+        if metadata.get("page_number"):
+            location += f", page {metadata['page_number']}"
+        if metadata.get("section"):
+            location += f", {metadata['section']}"
+        lines.append(
+            f"{index}. {snippet} ({metadata.get('filename', 'document')}{location})"
+        )
+    return intro + "\n\n" + "\n\n".join(lines)
+
+
 def _citations(sources: list[tuple]) -> list[dict]:
     citations: list[dict] = []
     seen: set[tuple] = set()
@@ -78,6 +103,14 @@ def _citations(sources: list[tuple]) -> list[dict]:
     return citations
 
 
+def _failure_reason(exc: Exception) -> str:
+    """Short credential-free reason extracted from provider SDK exceptions."""
+    raw = str(exc).strip()
+    message = raw.splitlines()[0] if raw else exc.__class__.__name__
+    message = re.sub(r"sk-[A-Za-z0-9_-]{8,}", "sk-…", message)
+    return f"{exc.__class__.__name__}: {message[:240]}"
+
+
 def answer(
     user_id: int,
     question: str,
@@ -89,14 +122,18 @@ def answer(
     try:
         sources = search(user_id, question, document_ids=document_ids)
     except VectorStoreError as exc:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
+        ) from exc
     if not sources:
         detail = (
             "No relevant content was found in the selected documents. Try another question or add more sources."
             if document_ids
             else "Upload and process a document before asking a question"
         )
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=detail)
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=detail
+        )
 
     context_blocks: list[str] = []
     for index, (document, _score) in enumerate(sources, start=1):
@@ -110,6 +147,21 @@ def answer(
             f"[Source {index}: {metadata.get('filename', 'document')}{location}]\n{document.page_content}"
         )
     context = "\n\n".join(context_blocks)
+
+    if provider == LOCAL_PROVIDER:
+        cost = estimate_cost(provider, LOCAL_MODEL, 0, 0)
+        return {
+            "response": _local_answer(sources),
+            "citations": _citations(sources),
+            "provider": provider,
+            "model_name": LOCAL_MODEL,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "response_time": round(time.perf_counter() - started, 3),
+            "estimated_cost": cost.amount,
+            "cost_currency": cost.currency,
+            "usage_estimated": False,
+        }
 
     llm = create_chat_model(provider, model_name)
     try:
@@ -128,15 +180,20 @@ def answer(
     except HTTPException:
         raise
     except Exception as exc:
-        logger.exception("LLM request failed", extra={"user_id": user_id, "provider": provider})
+        logger.exception(
+            "LLM request failed", extra={"user_id": user_id, "provider": provider}
+        )
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="The AI provider could not complete the request. Check the configured model and try again.",
+            detail=f"The AI provider could not complete the request: {_failure_reason(exc)}",
         ) from exc
 
     response = _content_to_text(result.content).strip()
     if not response:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="The AI provider returned an empty response")
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="The AI provider returned an empty response",
+        )
 
     input_tokens, output_tokens, usage_estimated = _usage(result)
     if input_tokens <= 0:

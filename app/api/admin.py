@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import math
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func, or_, select
@@ -28,7 +28,7 @@ router = APIRouter(tags=["administration"])
 def _aware(value: datetime | None) -> datetime | None:
     if value is None:
         return None
-    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value
 
 
 def _citations(raw: str | None) -> list[Citation]:
@@ -65,18 +65,24 @@ def query_history(
     conditions = []
     if user_id is not None:
         conditions.append(QueryRecord.user_id == user_id)
-    if provider in {"openai", "anthropic", "google"}:
+    if provider in {"local", "openai", "anthropic", "google"}:
         conditions.append(QueryRecord.provider == provider)
     if q and q.strip():
         pattern = f"%{q.strip()}%"
-        conditions.append(or_(QueryRecord.query.ilike(pattern), QueryRecord.response.ilike(pattern)))
+        conditions.append(
+            or_(QueryRecord.query.ilike(pattern), QueryRecord.response.ilike(pattern))
+        )
     if start:
         conditions.append(QueryRecord.created_at >= _aware(start))
     if end:
         conditions.append(QueryRecord.created_at <= _aware(end))
 
     base = select(QueryRecord, User.email).join(User, User.id == QueryRecord.user_id)
-    count_statement = select(func.count()).select_from(QueryRecord).join(User, User.id == QueryRecord.user_id)
+    count_statement = (
+        select(func.count())
+        .select_from(QueryRecord)
+        .join(User, User.id == QueryRecord.user_id)
+    )
     for condition in conditions:
         base = base.where(condition)
         count_statement = count_statement.where(condition)
@@ -122,7 +128,7 @@ def cost_analytics(
     _: User = Depends(admin_user),
     db: Session = Depends(get_db),
 ):
-    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    cutoff = datetime.now(UTC) - timedelta(days=days)
     rows = db.execute(
         select(QueryRecord, User.email)
         .join(User, User.id == QueryRecord.user_id)
@@ -130,14 +136,35 @@ def cost_analytics(
         .order_by(QueryRecord.created_at.asc())
     ).all()
 
-    totals = {"queries": 0, "input_tokens": 0, "output_tokens": 0, "cost": 0.0, "time": 0.0}
+    totals = {
+        "queries": 0,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "cost": 0.0,
+        "time": 0.0,
+    }
     by_provider: dict[str, dict] = defaultdict(
-        lambda: {"queries": 0, "input_tokens": 0, "output_tokens": 0, "cost": 0.0, "time": 0.0}
+        lambda: {
+            "queries": 0,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cost": 0.0,
+            "time": 0.0,
+        }
     )
     by_user: dict[int, dict] = defaultdict(
-        lambda: {"email": "", "queries": 0, "input_tokens": 0, "output_tokens": 0, "cost": 0.0, "time": 0.0}
+        lambda: {
+            "email": "",
+            "queries": 0,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cost": 0.0,
+            "time": 0.0,
+        }
     )
-    daily: dict[str, dict] = defaultdict(lambda: {"queries": 0, "input_tokens": 0, "output_tokens": 0, "cost": 0.0})
+    daily: dict[str, dict] = defaultdict(
+        lambda: {"queries": 0, "input_tokens": 0, "output_tokens": 0, "cost": 0.0}
+    )
 
     for record, email in rows:
         values = {
@@ -172,7 +199,9 @@ def cost_analytics(
             "input_tokens": entry["input_tokens"],
             "output_tokens": entry["output_tokens"],
             "estimated_cost": round(entry["cost"], 8),
-            "average_response_time": round(entry["time"] / entry["queries"], 3) if entry["queries"] else 0.0,
+            "average_response_time": round(entry["time"] / entry["queries"], 3)
+            if entry["queries"]
+            else 0.0,
         }
 
     return {
@@ -181,11 +210,15 @@ def cost_analytics(
         "totals": {**summary(totals), "average_response_time": average_time},
         "by_provider": [
             {"provider": provider, **summary(entry)}
-            for provider, entry in sorted(by_provider.items(), key=lambda item: item[1]["cost"], reverse=True)
+            for provider, entry in sorted(
+                by_provider.items(), key=lambda item: item[1]["cost"], reverse=True
+            )
         ],
         "by_user": [
             {"user_id": user_id, "user_email": entry["email"], **summary(entry)}
-            for user_id, entry in sorted(by_user.items(), key=lambda item: item[1]["cost"], reverse=True)
+            for user_id, entry in sorted(
+                by_user.items(), key=lambda item: item[1]["cost"], reverse=True
+            )
         ],
         "daily": [
             {
@@ -208,7 +241,9 @@ def audit_logs(
     _: User = Depends(admin_user),
     db: Session = Depends(get_db),
 ):
-    statement = select(AuditLog, User.email).outerjoin(User, User.id == AuditLog.actor_id)
+    statement = select(AuditLog, User.email).outerjoin(
+        User, User.id == AuditLog.actor_id
+    )
     count_statement = select(func.count()).select_from(AuditLog)
     if action and action.strip():
         statement = statement.where(AuditLog.action == action.strip())

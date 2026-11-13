@@ -110,9 +110,12 @@ class Settings(BaseSettings):
     @field_validator("secret_key")
     @classmethod
     def validate_secret_key(cls, value: str, info) -> str:
-        if info.data.get("app_env") == "production":
-            if len(value) < 32 or value.strip().lower() in INSECURE_SECRETS:
-                raise ValueError("SECRET_KEY must be a random value of at least 32 characters in production")
+        if info.data.get("app_env") == "production" and (
+            len(value) < 32 or value.strip().lower() in INSECURE_SECRETS
+        ):
+            raise ValueError(
+                "SECRET_KEY must be a random value of at least 32 characters in production"
+            )
         return value
 
     @field_validator("cookie_samesite")
@@ -146,7 +149,7 @@ class Settings(BaseSettings):
         return value
 
     @model_validator(mode="after")
-    def validate_environment_constraints(self) -> "Settings":
+    def validate_environment_constraints(self) -> Settings:
         if self.chunk_overlap >= self.chunk_size:
             raise ValueError("CHUNK_OVERLAP must be smaller than CHUNK_SIZE")
         if self.max_request_mb <= self.max_upload_mb:
@@ -166,11 +169,17 @@ class Settings(BaseSettings):
     def model_post_init(self, __context: Any) -> None:
         """Normalize SQLite and storage paths without changing application logic."""
         url = make_url(self.database_url)
-        if url.get_backend_name() == "sqlite" and url.database not in {None, "", ":memory:"}:
+        if url.get_backend_name() == "sqlite" and url.database not in {
+            None,
+            "",
+            ":memory:",
+        }:
             database = Path(url.database)
             if not database.is_absolute():
                 database = (API_DIR / database).resolve()
-            self.database_url = url.set(database=str(database)).render_as_string(hide_password=False)
+            self.database_url = url.set(database=str(database)).render_as_string(
+                hide_password=False
+            )
 
         for field in ("upload_dir", "vector_dir", "backup_dir"):
             path = Path(getattr(self, field)).expanduser()
@@ -180,9 +189,15 @@ class Settings(BaseSettings):
 
     @property
     def cors_origins(self) -> list[str]:
-        origins = [origin.strip().rstrip("/") for origin in self.frontend_origins.split(",") if origin.strip()]
+        origins = [
+            origin.strip().rstrip("/")
+            for origin in self.frontend_origins.split(",")
+            if origin.strip()
+        ]
         if "*" in origins:
-            raise ValueError("FRONTEND_ORIGINS cannot contain * when credentials are enabled")
+            raise ValueError(
+                "FRONTEND_ORIGINS cannot contain * when credentials are enabled"
+            )
         return origins
 
     @property
@@ -203,8 +218,12 @@ class Settings(BaseSettings):
         for provider, models in parsed.items():
             if provider not in {"openai", "anthropic", "google"}:
                 continue
-            if not isinstance(models, list) or not all(isinstance(model, str) and model.strip() for model in models):
-                raise ValueError(f"Provider '{provider}' must map to a non-empty list of model names")
+            if not isinstance(models, list) or not all(
+                isinstance(model, str) and model.strip() for model in models
+            ):
+                raise ValueError(
+                    f"Provider '{provider}' must map to a non-empty list of model names"
+                )
             result[provider] = [model.strip() for model in models]
         return result or DEFAULT_PROVIDER_MODELS
 

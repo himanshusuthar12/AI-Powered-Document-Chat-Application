@@ -14,7 +14,13 @@ class CostEstimate:
     pricing_configured: bool
 
 
-def estimate_cost(provider: str, model_name: str, input_tokens: int, output_tokens: int) -> CostEstimate:
+def estimate_cost(
+    provider: str, model_name: str, input_tokens: int, output_tokens: int
+) -> CostEstimate:
+    if provider == "local":
+        return CostEstimate(
+            amount=0.0, currency=settings.cost_currency, pricing_configured=False
+        )
     rates = settings.model_pricing.get(f"{provider}:{model_name}", {})
     input_rate = float(rates.get("input_per_token", 0))
     output_rate = float(rates.get("output_per_token", 0))

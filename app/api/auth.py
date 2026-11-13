@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import delete, select
@@ -22,7 +22,13 @@ from app.core.security import (
     verify_password,
 )
 from app.models import RefreshSession, User, utc_now
-from app.schemas import ChangePassword, LoginRequest, Message, SessionInfo, SessionList, UserOut
+from app.schemas import (
+    ChangePassword,
+    LoginRequest,
+    SessionInfo,
+    SessionList,
+    UserOut,
+)
 from app.services.audit import record_audit
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
@@ -41,7 +47,9 @@ def _cookie_options() -> dict:
     return options
 
 
-def _set_auth_cookies(response: Response, access_token: str, refresh_token: str) -> None:
+def _set_auth_cookies(
+    response: Response, access_token: str, refresh_token: str
+) -> None:
     options = _cookie_options()
     response.set_cookie(
         "access_token",
@@ -102,9 +110,19 @@ def login(
     user = db.scalar(select(User).where(User.email == email))
     if user is None:
         verify_dummy_password(payload.password)
-        record_audit(db, None, "login_failed", "user", None, client_ip(request), {"reason": "unknown_account"})
+        record_audit(
+            db,
+            None,
+            "login_failed",
+            "user",
+            None,
+            client_ip(request),
+            {"reason": "unknown_account"},
+        )
         db.commit()
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password"
+        )
 
     password_ok = verify_password(payload.password, user.password_hash)
     if not password_ok or not user.is_active:
@@ -118,7 +136,9 @@ def login(
             {"reason": "inactive" if password_ok else "bad_password"},
         )
         db.commit()
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password"
+        )
 
     now = utc_now()
     db.execute(
@@ -131,7 +151,9 @@ def login(
     user.last_login_at = now
     record_audit(db, user.id, "login_succeeded", "user", user.id, client_ip(request))
     db.commit()
-    _set_auth_cookies(response, create_access_token(user.id, user.token_version), refresh)
+    _set_auth_cookies(
+        response, create_access_token(user.id, user.token_version), refresh
+    )
     return user
 
 
@@ -140,16 +162,22 @@ def refresh(request: Request, response: Response, db: Session = Depends(get_db))
     token = request.cookies.get("refresh_token")
     if not token:
         _clear_auth_cookies(response)
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh session required")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh session required"
+        )
 
     session = db.scalar(
-        select(RefreshSession).where(RefreshSession.token_hash == hash_refresh_token(token))
+        select(RefreshSession).where(
+            RefreshSession.token_hash == hash_refresh_token(token)
+        )
     )
     if session is None:
         _clear_auth_cookies(response)
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh session expired")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh session expired"
+        )
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if session.revoked_at is not None:
         # A revoked token being presented again indicates replay or a lost
         # rotation race. Revoke the whole family and require a fresh login.
@@ -164,22 +192,31 @@ def refresh(request: Request, response: Response, db: Session = Depends(get_db))
         )
         db.commit()
         _clear_auth_cookies(response)
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh session is no longer valid")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Refresh session is no longer valid",
+        )
 
     expiry = as_utc(session.expires_at)
     if expiry is None or expiry <= now:
         _clear_auth_cookies(response)
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh session expired")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh session expired"
+        )
 
     user = db.get(User, session.user_id)
     if user is None or not user.is_active:
         _clear_auth_cookies(response)
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Account is unavailable")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Account is unavailable"
+        )
 
     session.revoked_at = now
     new_token = _new_session(db, user.id, request)
     db.commit()
-    _set_auth_cookies(response, create_access_token(user.id, user.token_version), new_token)
+    _set_auth_cookies(
+        response, create_access_token(user.id, user.token_version), new_token
+    )
     return user
 
 
@@ -188,7 +225,9 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)):
     token = request.cookies.get("refresh_token")
     if token:
         session = db.scalar(
-            select(RefreshSession).where(RefreshSession.token_hash == hash_refresh_token(token))
+            select(RefreshSession).where(
+                RefreshSession.token_hash == hash_refresh_token(token)
+            )
         )
         if session and session.revoked_at is None:
             session.revoked_at = utc_now()
@@ -197,7 +236,12 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)):
 
 
 @router.post("/logout-all", status_code=status.HTTP_204_NO_CONTENT)
-def logout_all(request: Request, response: Response, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def logout_all(
+    request: Request,
+    response: Response,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
     _revoke_all_sessions(db, user.id)
     user.token_version += 1
     record_audit(db, user.id, "logout_all", "user", user.id, client_ip(request))
@@ -211,14 +255,20 @@ def me(user: User = Depends(current_user)):
 
 
 @router.get("/sessions", response_model=SessionList)
-def sessions(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    current_hash = hash_refresh_token(request.cookies.get("refresh_token", "")) if request.cookies.get("refresh_token") else None
+def sessions(
+    request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)
+):
+    current_hash = (
+        hash_refresh_token(request.cookies.get("refresh_token", ""))
+        if request.cookies.get("refresh_token")
+        else None
+    )
     rows = db.scalars(
         select(RefreshSession)
         .where(
             RefreshSession.user_id == user.id,
             RefreshSession.revoked_at.is_(None),
-            RefreshSession.expires_at > datetime.now(timezone.utc),
+            RefreshSession.expires_at > datetime.now(UTC),
         )
         .order_by(RefreshSession.created_at.desc())
     ).all()
@@ -252,12 +302,17 @@ def revoke_session(
         )
     )
     if session is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
-    is_current = request.cookies.get("refresh_token") and hash_refresh_token(
-        request.cookies["refresh_token"]
-    ) == session.token_hash
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Session not found"
+        )
+    is_current = (
+        request.cookies.get("refresh_token")
+        and hash_refresh_token(request.cookies["refresh_token"]) == session.token_hash
+    )
     session.revoked_at = utc_now()
-    record_audit(db, user.id, "session_revoked", "session", session.id, client_ip(request))
+    record_audit(
+        db, user.id, "session_revoked", "session", session.id, client_ip(request)
+    )
     db.commit()
     if is_current:
         _clear_auth_cookies(response)
@@ -272,7 +327,10 @@ def change_password(
     db: Session = Depends(get_db),
 ):
     if not verify_password(payload.current_password, user.password_hash):
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Current password is incorrect")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Current password is incorrect",
+        )
     validate_password_strength(payload.new_password)
     user.password_hash = hash_password(payload.new_password)
     user.token_version += 1

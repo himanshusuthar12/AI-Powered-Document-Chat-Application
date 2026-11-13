@@ -7,10 +7,13 @@ from fastapi import HTTPException, status
 from app.core.config import settings
 
 PROVIDER_LABELS = {
+    "local": "Local retrieval (no LLM)",
     "openai": "OpenAI",
     "anthropic": "Anthropic Claude",
     "google": "Google Gemini",
 }
+LOCAL_PROVIDER = "local"
+LOCAL_MODEL = "semantic-retrieval"
 
 
 def _api_key(provider: str) -> str | None:
@@ -24,28 +27,47 @@ def _api_key(provider: str) -> str | None:
 
 
 def is_configured(provider: str) -> bool:
+    if provider == LOCAL_PROVIDER:
+        return True
     return provider in PROVIDER_LABELS and bool(_api_key(provider))
 
 
 def providers_payload() -> dict:
     providers = []
     for provider, label in PROVIDER_LABELS.items():
-        models = settings.provider_models.get(provider, [])
+        if provider == LOCAL_PROVIDER:
+            configured = True
+            models = [LOCAL_MODEL]
+        else:
+            configured = is_configured(provider)
+            models = settings.provider_models.get(provider, [])
         providers.append(
             {
                 "id": provider,
                 "label": label,
-                "configured": is_configured(provider),
+                "configured": configured,
                 "models": models,
             }
         )
-    default = next((item["id"] for item in providers if item["configured"]), None)
+    default = next(
+        (
+            item["id"]
+            for item in providers
+            if item["configured"] and item["id"] != LOCAL_PROVIDER
+        ),
+        LOCAL_PROVIDER,
+    )
     return {"providers": providers, "default_provider": default}
 
 
 def resolve_model(provider: str, model_name: str) -> str:
     if provider not in PROVIDER_LABELS:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Unsupported model provider")
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Unsupported model provider",
+        )
+    if provider == LOCAL_PROVIDER:
+        return model_name
     if not is_configured(provider):
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -62,6 +84,11 @@ def resolve_model(provider: str, model_name: str) -> str:
 
 def create_chat_model(provider: str, model_name: str):
     """Dynamically construct a LangChain chat model without leaking credentials."""
+    if provider == LOCAL_PROVIDER:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Local retrieval does not use an external chat model",
+        )
     resolve_model(provider, model_name)
     api_key = _api_key(provider)
     common = {
@@ -88,4 +115,7 @@ def create_chat_model(provider: str, model_name: str):
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=f"The server is missing the integration package for {PROVIDER_LABELS[provider]}",
         ) from exc
-    raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Unsupported model provider")
+    raise HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        detail="Unsupported model provider",
+    )
