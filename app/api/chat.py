@@ -6,20 +6,28 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import ai_user
+from app.api.deps import current_user
 from app.core.database import get_db
 from app.core.ratelimit import limiter
 from app.models import Document, QueryRecord, User
 from app.schemas import ChatOut, ChatRequest, ProviderList
 from app.services.chat import answer
-from app.services.providers import providers_payload
+from app.services.providers import LOCAL_MODEL, LOCAL_PROVIDER, providers_payload
 
 router = APIRouter(tags=["chat"])
 
 
 @router.get("/providers", response_model=ProviderList)
-def list_providers(_: User = Depends(ai_user)):
-    return providers_payload()
+def list_providers(user: User = Depends(current_user)):
+    payload = providers_payload()
+    if not user.can_use_ai:
+        # Accounts without AI mode may only use local retrieval.
+        payload["providers"] = [
+            item for item in payload["providers"] if item["id"] == LOCAL_PROVIDER
+        ]
+        payload["default_provider"] = LOCAL_PROVIDER
+    payload["can_use_ai"] = bool(user.can_use_ai)
+    return payload
 
 
 @router.post("/chat", response_model=ChatOut)
@@ -27,22 +35,40 @@ def list_providers(_: User = Depends(ai_user)):
 def chat(
     request: Request,
     payload: ChatRequest,
-    user: User = Depends(ai_user),
+    user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
+    is_admin = user.role == "admin"
+    owner_ids = [int(value) for value in payload.owner_ids] if is_admin else []
+
+    # Accounts with AI mode disabled always answer from local retrieval only.
+    provider = payload.provider
+    model_name = payload.model_name
+    if not user.can_use_ai:
+        provider = LOCAL_PROVIDER
+        model_name = LOCAL_MODEL
+
     if payload.document_ids:
-        available = int(
-            db.scalar(
-                select(func.count())
-                .select_from(Document)
-                .where(
-                    Document.owner_id == user.id,
-                    Document.id.in_(payload.document_ids),
-                    Document.status == "ready",
-                )
+        statement = (
+            select(func.count())
+            .select_from(Document)
+            .where(
+                Document.id.in_(payload.document_ids),
+                Document.status == "ready",
             )
-            or 0
         )
+        if is_admin:
+            # Administrators may pick their own documents, documents of the
+            # selected owners, or any document when searching everyone.
+            if not owner_ids:
+                allowed_owner = None
+            else:
+                allowed_owner = Document.owner_id.in_([user.id, *owner_ids])
+        else:
+            allowed_owner = Document.owner_id == user.id
+        if allowed_owner is not None:
+            statement = statement.where(allowed_owner)
+        available = int(db.scalar(statement) or 0)
         if available != len(payload.document_ids):
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -50,11 +76,12 @@ def chat(
             )
 
     result = answer(
-        user.id,
+        user,
         payload.question,
-        payload.provider,
-        payload.model_name,
-        payload.document_ids or None,
+        provider,
+        model_name,
+        document_ids=payload.document_ids or None,
+        owner_ids=owner_ids or None,
     )
     record = QueryRecord(
         user_id=user.id,

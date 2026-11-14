@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
@@ -72,6 +72,7 @@ class DocumentOut(BaseModel):
     error_message: str | None = None
     created_at: datetime
     updated_at: datetime | None = None
+    owner_email: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -90,6 +91,9 @@ class ChatRequest(BaseModel):
     provider: Provider
     model_name: str = Field(min_length=1, max_length=128)
     document_ids: list[int] = Field(default_factory=list, max_length=50)
+    # Administrators only: restrict the search to specific users' documents.
+    # Ignored (and cleared) for regular accounts.
+    owner_ids: list[int] = Field(default_factory=list, max_length=50)
 
     @field_validator("question")
     @classmethod
@@ -165,6 +169,9 @@ class ProviderInfo(BaseModel):
 class ProviderList(BaseModel):
     providers: list[ProviderInfo]
     default_provider: str | None = None
+    # False when the caller's account cannot use external AI providers: the
+    # chat endpoint will then force local retrieval regardless of the request.
+    can_use_ai: bool = True
 
 
 class AnalyticsTotals(BaseModel):
@@ -201,26 +208,6 @@ class AnalyticsOut(BaseModel):
     daily: list[DailyUsage]
 
 
-class AuditLogOut(BaseModel):
-    id: int
-    actor_id: int | None = None
-    actor_email: str | None = None
-    action: str
-    entity_type: str
-    entity_id: str | None = None
-    client_ip: str | None = None
-    details: dict | None = None
-    created_at: datetime
-
-
-class AuditPage(BaseModel):
-    items: list[AuditLogOut]
-    total: int
-    page: int
-    page_size: int
-    pages: int
-
-
 class Message(BaseModel):
     detail: str
 
@@ -236,3 +223,22 @@ class SessionInfo(BaseModel):
 
 class SessionList(BaseModel):
     sessions: list[SessionInfo]
+
+
+class TTSRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+    provider: str = Field(default="auto", max_length=32)
+
+
+class TranscriptionOut(BaseModel):
+    text: str
+    provider: str
+    model: str
+    seconds: float
+    language: str | None = None
+
+
+class SpeechProvidersOut(BaseModel):
+    can_use_ai: bool
+    stt: dict[str, Any]
+    tts: dict[str, Any]

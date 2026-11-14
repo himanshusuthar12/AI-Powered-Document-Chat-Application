@@ -1,9 +1,10 @@
 """Application configuration.
 
 All runtime configuration is sourced from environment variables and, for local
-development, from ``.env`` files. Relative storage paths are resolved against
-the backend directory so the application behaves the same regardless of the
-working directory it is launched from.
+development, from the ``.env`` file in the project root
+(``AI-Powered Document Chat Application``). Relative storage paths are
+resolved against the project root so the application behaves the same
+regardless of the working directory it is launched from.
 """
 
 from __future__ import annotations
@@ -18,7 +19,6 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 
 API_DIR = Path(__file__).resolve().parents[2]
-PROJECT_DIR = API_DIR.parent
 INSECURE_SECRETS = {
     "replace-with-at-least-32-random-characters",
     "local-development-only-change-this-secret",
@@ -77,6 +77,26 @@ class Settings(BaseSettings):
     provider_models_json: str = ""
     model_pricing_json: str = "{}"
 
+    # Qdrant vector database. With no QDRANT_URL the app runs an embedded,
+    # file-persisted instance under <vector_dir>/qdrant (no server needed).
+    qdrant_url: str | None = None
+    qdrant_api_key: str | None = None
+    qdrant_collection: str = "document_chunks"
+    qdrant_local_path: str = "./vector_data/qdrant"
+    qdrant_auto_backfill: bool = True
+
+    # Speech services (speech-to-text / text-to-speech).
+    # "auto" resolves at call time: OpenAI when a key is configured, the
+    # free local models otherwise. Explicit values force a provider.
+    stt_provider: str = "auto"  # auto | openai | free
+    tts_provider: str = "auto"  # auto | openai | elevenlabs | free
+    elevenlabs_api_key: str | None = None
+    elevenlabs_voice_id: str = "21m00Tcm4TlvDq8ikWAM"
+    local_stt_model: str = "tiny"  # faster-whisper size: tiny/base/small/...
+    local_tts_model: str = "en_US-amy-medium"  # Piper voice (or facebook/mms-tts-eng)
+    voice_models_dir: str = "./voice_models"
+    speech_warmup: bool = True
+
     cost_buffer_amount: float = 0.001
     cost_buffer_type: str = "flat"
     cost_currency: str = "USD"
@@ -92,8 +112,8 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
 
     model_config = SettingsConfigDict(
-        # One configuration file for the whole project: <project>/.env
-        env_file=str(PROJECT_DIR / ".env"),
+        # One configuration file for the whole backend: <backend>/.env
+        env_file=str(API_DIR / ".env"),
         env_file_encoding="utf-8",
         extra="ignore",
         case_sensitive=False,
@@ -181,7 +201,7 @@ class Settings(BaseSettings):
                 hide_password=False
             )
 
-        for field in ("upload_dir", "vector_dir", "backup_dir"):
+        for field in ("upload_dir", "vector_dir", "backup_dir", "voice_models_dir"):
             path = Path(getattr(self, field)).expanduser()
             if not path.is_absolute():
                 path = (API_DIR / path).resolve()
