@@ -1,9 +1,10 @@
 """Application configuration.
 
 All runtime configuration is sourced from environment variables and, for local
-development, from the ``.env`` file inside this backend directory. Relative
-storage paths are resolved against the backend directory so the application
-behaves the same regardless of the working directory it is launched from.
+development, from the ``.env`` file in the project root
+(``AI-Powered Document Chat Application``). Relative storage paths are
+resolved against the project root so the application behaves the same
+regardless of the working directory it is launched from.
 """
 
 from __future__ import annotations

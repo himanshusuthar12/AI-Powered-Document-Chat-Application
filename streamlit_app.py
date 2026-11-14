@@ -5,12 +5,12 @@ reuses every endpoint unchanged: cookie-based authentication with automatic
 token refresh, provider-gated chat with local-retrieval fallback, document
 management, and the administrator console (users, history, cost).
 
-Run from the AI-Powered DCA-Api directory:
+Run from the project root (AI-Powered Document Chat Application):
 
     .venv\\Scripts\\python -m streamlit run streamlit_app.py
 
 The backend URL is resolved in this order: the ``DCA_API_URL`` environment
-variable, ``VITE_PROXY_TARGET`` from the ``.env`` file next to this script,
+variable, ``VITE_PROXY_TARGET`` from the ``.env`` file in the project root,
 then ``http://127.0.0.1:8000``.
 """
 

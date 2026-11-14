@@ -76,32 +76,31 @@ flowchart LR
 ## Project structure
 
 ```
-AI-Powered Document Chat Application/
-├── AI-Powered DCA-Api/         # ← MAIN directory: all backend + UI code
-│   ├── .env                    # THE configuration file (lives here)
-│   ├── .env.example            # Template to copy to .env
-│   ├── README.md
-│   ├── app/
-│   │   ├── api/                # auth, users, documents, chat, speech, admin routers
-│   │   ├── core/               # config (.env), database, security, middleware, ratelimit
-│   │   ├── models/             # SQLAlchemy models (users, documents, queries, sessions…)
-│   │   ├── schemas.py          # Pydantic request/response models
-│   │   ├── services/
-│   │   │   ├── ingestion.py    # extract → chunk → index into Qdrant (+ startup backfill)
-│   │   │   ├── vectorstore.py  # Qdrant client, dynamic collection, RBAC filters
-│   │   │   ├── chat.py         # answer pipeline (retrieval → LLM or local)
-│   │   │   ├── providers.py    # provider registry & availability
-│   │   │   └── speech.py       # hybrid STT/TTS engine
-│   │   └── main.py             # FastAPI app, lifespan (backfill + speech warmup)
-│   ├── streamlit_app.py        # the Streamlit client
-│   ├── tests/                  # pytest suite
-│   ├── alembic/                # DB migrations
-│   ├── uploads/ · vector_data/ · backups/ · voice_models/
-│   └── requirements.txt
-└── AI-Powered DCA-UI/          # optional React frontend (same API)
+AI-Powered Document Chat Application/   ← MAIN directory: everything lives here
+├── .env                        # THE configuration file (project root)
+├── .env.example                # Template to copy to .env
+├── README.md
+├── app/
+│   ├── api/                    # auth, users, documents, chat, speech, admin routers
+│   ├── core/                   # config (.env), database, security, middleware, ratelimit
+│   ├── models/                 # SQLAlchemy models (users, documents, queries, sessions…)
+│   ├── schemas.py              # Pydantic request/response models
+│   ├── services/
+│   │   ├── ingestion.py        # extract → chunk → index into Qdrant (+ startup backfill)
+│   │   ├── vectorstore.py      # Qdrant client, dynamic collection, RBAC filters
+│   │   ├── chat.py             # answer pipeline (retrieval → LLM or local)
+│   │   ├── providers.py        # provider registry & availability
+│   │   └── speech.py           # hybrid STT/TTS engine
+│   └── main.py                 # FastAPI app, lifespan (backfill + speech warmup)
+├── streamlit_app.py            # the Streamlit client
+├── tests/                      # pytest suite
+├── alembic/ · migrations/      # DB migrations
+├── uploads/ · vector_data/ · backups/ · voice_models/
+├── .venv/ · requirements.txt · alembic.ini · pytest.ini
+└── AI-Powered DCA-UI/          # optional React frontend (same API, kept as-is)
 ```
 
-> ⚠️ **Only the `.env` inside `AI-Powered DCA-Api/` is read** — by the backend
+> ⚠️ **Only the project-root `.env` is read** — by the backend
 > (`app/core/config.py`) and the Streamlit client (`streamlit_app.py`) alike.
 > Do not put configuration files anywhere else.
 
@@ -117,11 +116,11 @@ AI-Powered Document Chat Application/
 
 ### 2. Configure
 
-Copy the template and fill in your keys — the file must live inside
-`AI-Powered DCA-Api/`:
+Copy the template and fill in your keys — the file must live in the
+**project root** (`AI-Powered Document Chat Application/.env`):
 
 ```powershell
-cd "AI-Powered DCA-Api"
+cd "AI-Powered Document Chat Application"
 Copy-Item .env.example .env
 ```
 
@@ -148,8 +147,10 @@ TTS_PROVIDER=auto
 
 ### 3. Install & run
 
+Run everything from the project root — there is only one directory:
+
 ```powershell
-cd "AI-Powered DCA-Api"
+cd "AI-Powered Document Chat Application"
 python -m venv .venv
 .\.venv\Scripts\pip install -r requirements.txt
 .\.venv\Scripts\python -m alembic upgrade head     # initialize the database
@@ -351,7 +352,7 @@ curl -X POST http://127.0.0.1:8002/api/speech/tts \
 ## Testing & code quality
 
 ```powershell
-cd "AI-Powered DCA-Api"
+cd "AI-Powered Document Chat Application"
 .\.venv\Scripts\python -m pytest -q          # test suite (hermetic — no network, no backfill)
 .\.venv\Scripts\python -m ruff check app tests streamlit_app.py
 .\.venv\Scripts\python -m ruff format app tests streamlit_app.py
@@ -366,7 +367,7 @@ backfill, and speech warmup so nothing touches external services.
 
 | Symptom | Fix |
 |---|---|
-| Keys in `.env` seem ignored | They must be in `AI-Powered DCA-Api/.env` — no other `.env` is read |
+| Keys in `.env` seem ignored | They must be in the **project root** `.env` (`AI-Powered Document Chat Application/.env`) — no other `.env` is read |
 | Port 8002 busy | A previous uvicorn instance is running — kill stale `python.exe` processes |
 | `422 Upload and process a document…` | The account has no processed documents yet (expected for new users) |
 | OpenAI chat returns 401 | The key in root `.env` is invalid — paste a fresh one and restart |
