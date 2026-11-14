@@ -10,8 +10,8 @@ Run from the AI-Powered DCA-Api directory:
     .venv\\Scripts\\python -m streamlit run streamlit_app.py
 
 The backend URL is resolved in this order: the ``DCA_API_URL`` environment
-variable, ``VITE_PROXY_TARGET`` from the project-root ``.env``, then
-``http://127.0.0.1:8000``.
+variable, ``VITE_PROXY_TARGET`` from the ``.env`` file next to this script,
+then ``http://127.0.0.1:8000``.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ import streamlit.components.v1 as components
 # Configuration
 # --------------------------------------------------------------------------
 
-PROJECT_DIR = Path(__file__).resolve().parent.parent
+API_DIR = Path(__file__).resolve().parent
 
 
 def resolve_api_url() -> str:
@@ -42,9 +42,9 @@ def resolve_api_url() -> str:
     if from_env:
         return from_env.rstrip("/")
 
-    root_env = PROJECT_DIR / ".env"
-    if root_env.exists():
-        for line in root_env.read_text(encoding="utf-8").splitlines():
+    env_file = API_DIR / ".env"
+    if env_file.exists():
+        for line in env_file.read_text(encoding="utf-8").splitlines():
             stripped = line.strip()
             if stripped.startswith("VITE_PROXY_TARGET="):
                 value = stripped.partition("=")[2].strip()

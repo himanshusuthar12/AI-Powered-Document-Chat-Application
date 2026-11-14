@@ -1,9 +1,9 @@
 """Application configuration.
 
 All runtime configuration is sourced from environment variables and, for local
-development, from ``.env`` files. Relative storage paths are resolved against
-the backend directory so the application behaves the same regardless of the
-working directory it is launched from.
+development, from the ``.env`` file inside this backend directory. Relative
+storage paths are resolved against the backend directory so the application
+behaves the same regardless of the working directory it is launched from.
 """
 
 from __future__ import annotations
@@ -18,7 +18,6 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 
 API_DIR = Path(__file__).resolve().parents[2]
-PROJECT_DIR = API_DIR.parent
 INSECURE_SECRETS = {
     "replace-with-at-least-32-random-characters",
     "local-development-only-change-this-secret",
@@ -112,8 +111,8 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
 
     model_config = SettingsConfigDict(
-        # One configuration file for the whole project: <project>/.env
-        env_file=str(PROJECT_DIR / ".env"),
+        # One configuration file for the whole backend: <backend>/.env
+        env_file=str(API_DIR / ".env"),
         env_file_encoding="utf-8",
         extra="ignore",
         case_sensitive=False,

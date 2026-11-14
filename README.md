@@ -77,29 +77,33 @@ flowchart LR
 
 ```
 AI-Powered Document Chat Application/
-├── .env                        # THE configuration file (project root)
-├── README.md
-└── AI-Powered DCA-Api/         # Backend + UI
-    ├── app/
-    │   ├── api/                # auth, users, documents, chat, speech, admin routers
-    │   ├── core/               # config (root .env), database, security, middleware, ratelimit
-    │   ├── models/             # SQLAlchemy models (users, documents, queries, sessions…)
-    │   ├── schemas.py          # Pydantic request/response models
-    │   ├── services/
-    │   │   ├── ingestion.py    # extract → chunk → index into Qdrant (+ startup backfill)
-    │   │   ├── vectorstore.py  # Qdrant client, dynamic collection, RBAC filters
-    │   │   ├── chat.py         # answer pipeline (retrieval → LLM or local)
-    │   │   ├── providers.py    # provider registry & availability
-    │   │   └── speech.py       # hybrid STT/TTS engine
-    │   └── main.py             # FastAPI app, lifespan (backfill + speech warmup)
-    ├── streamlit_app.py        # the Streamlit client
-    ├── tests/                  # pytest suite
-    ├── alembic/                # DB migrations
-    └── requirements.txt
+├── AI-Powered DCA-Api/         # ← MAIN directory: all backend + UI code
+│   ├── .env                    # THE configuration file (lives here)
+│   ├── .env.example            # Template to copy to .env
+│   ├── README.md
+│   ├── app/
+│   │   ├── api/                # auth, users, documents, chat, speech, admin routers
+│   │   ├── core/               # config (.env), database, security, middleware, ratelimit
+│   │   ├── models/             # SQLAlchemy models (users, documents, queries, sessions…)
+│   │   ├── schemas.py          # Pydantic request/response models
+│   │   ├── services/
+│   │   │   ├── ingestion.py    # extract → chunk → index into Qdrant (+ startup backfill)
+│   │   │   ├── vectorstore.py  # Qdrant client, dynamic collection, RBAC filters
+│   │   │   ├── chat.py         # answer pipeline (retrieval → LLM or local)
+│   │   │   ├── providers.py    # provider registry & availability
+│   │   │   └── speech.py       # hybrid STT/TTS engine
+│   │   └── main.py             # FastAPI app, lifespan (backfill + speech warmup)
+│   ├── streamlit_app.py        # the Streamlit client
+│   ├── tests/                  # pytest suite
+│   ├── alembic/                # DB migrations
+│   ├── uploads/ · vector_data/ · backups/ · voice_models/
+│   └── requirements.txt
+└── AI-Powered DCA-UI/          # optional React frontend (same API)
 ```
 
-> ⚠️ **Only the project-root `.env` is read.** `AI-Powered DCA-Api/.env` is not loaded
-> by `app/core/config.py` — keep all keys in the root `.env`.
+> ⚠️ **Only the `.env` inside `AI-Powered DCA-Api/` is read** — by the backend
+> (`app/core/config.py`) and the Streamlit client (`streamlit_app.py`) alike.
+> Do not put configuration files anywhere else.
 
 ---
 
@@ -113,8 +117,13 @@ AI-Powered Document Chat Application/
 
 ### 2. Configure
 
-Create `.env` in the **project root** (`AI-Powered Document Chat Application/.env`).
-Minimal example:
+Copy the template and fill in your keys — the file must live inside
+`AI-Powered DCA-Api/`:
+
+```powershell
+cd "AI-Powered DCA-Api"
+Copy-Item .env.example .env
+```
 
 ```env
 SECRET_KEY=change-me-to-a-long-random-string
@@ -176,7 +185,7 @@ Open `http://localhost:8501`, sign in with `ADMIN_EMAIL` / `ADMIN_PASSWORD`
 | `STT_PROVIDER` / `TTS_PROVIDER` | auto | `auto` \| `openai` \| `elevenlabs` \| `free` |
 | `ELEVENLABS_API_KEY` / `ELEVENLABS_VOICE_ID` | — / Rachel | ElevenLabs TTS |
 | `LOCAL_STT_MODEL` | `tiny` | faster-whisper size: `tiny` \| `base` \| `small` … |
-| `LOCAL_TTS_MODEL` | `facebook/mms-tts-eng` | Hugging Face VITS model (free offline TTS) |
+| `LOCAL_TTS_MODEL` | `en_US-amy-medium` | Piper voice (or `facebook/mms-tts-eng` for MMS-VITS) |
 | `SPEECH_WARMUP` | true | Pre-load local speech models at startup (fast first request) |
 | `LOG_JSON` / `LOG_LEVEL` | false / INFO | Logging format & verbosity |
 
@@ -206,8 +215,10 @@ On startup the backend:
 - **Sign in** — sessions survive page refreshes: tokens are mirrored into browser
   cookies and restored automatically on reload. *Sign out* clears them everywhere.
 - **Chat** — ChatGPT-style composer. The `＋` popover selects provider, model and
-  document scope. A `🎙` recorder lets you ask by voice (transcribed first), and a
-  *Speak answers* toggle reads the reply aloud.
+  document scope, plus a `🎙` recorder to ask by voice (transcribed first) and a
+  *Speak answers* toggle that reads each reply aloud.
+- **Voice** — a dedicated lab page: record or upload audio → text, and convert any
+  text → audio with the engine of your choice (timings shown per conversion).
 - **Documents** — upload, process, re-process, delete. Admins can switch between
   *My documents* and *All users' documents* (owner column shown).
 - **History & cost** (admin) — all exchanges with provider, tokens and cost,
@@ -272,16 +283,23 @@ accounts are always served by the free local models.
 | Direction | Priority (auto) | Explicit options | Free fallback |
 |---|---|---|---|
 | Speech → text | OpenAI (`whisper-1`) → free | `openai`, `free` | **faster-whisper** int8, CPU, single beam + VAD |
-| Text → speech | OpenAI (`tts-1`) → ElevenLabs (turbo v2.5) → free | `openai`, `elevenlabs`, `free` | **Hugging Face MMS-VITS** (offline, WAV) |
+| Text → speech | OpenAI (`tts-1`) → ElevenLabs (turbo v2.5) → free | `openai`, **ElevenLabs**, `free` | **Piper ONNX** (offline, ~0.3s warm) with Hugging Face MMS-VITS fallback |
+
+When the caller chooses **auto**, a failing paid provider degrades gracefully to
+the next in the chain (OpenAI → ElevenLabs → free local) instead of erroring; an
+explicit provider choice surfaces the real error so the key can be fixed.
 
 **Speed engineering**
 
 - Models are loaded **once** and reused; `SPEECH_WARMUP=true` pre-loads them in a
   background thread at startup, so the first request is fast too.
 - STT runs CTranslate2 **int8** quantization with `beam_size=1` and VAD filtering —
-  typically sub-second to a couple of seconds for voice-note-length audio on CPU.
-- TTS splits long text into ≤320-character sentence chunks and generates in one
-  pass, keeping latency low and audio coherent.
+  typically 1–3s for voice-note-length audio on CPU.
+- Free TTS runs **Piper** (ONNX), roughly **0.3–0.5s per sentence** on CPU; voices
+  download once from Hugging Face and are cached in `voice_models/`.
+- Long text is capped (4,000 chars via API, 1,000 per free synthesis) and the
+  MMS fallback splits it into ≤320-character sentence chunks, keeping latency
+  low and audio coherent.
 - Every response reports its processing time (`seconds` field / `X-Speech-Seconds`
   header) so you can verify performance.
 
@@ -348,7 +366,7 @@ backfill, and speech warmup so nothing touches external services.
 
 | Symptom | Fix |
 |---|---|
-| Keys in `.env` seem ignored | They must be in the **project root** `.env`, not `AI-Powered DCA-Api/.env` |
+| Keys in `.env` seem ignored | They must be in `AI-Powered DCA-Api/.env` — no other `.env` is read |
 | Port 8002 busy | A previous uvicorn instance is running — kill stale `python.exe` processes |
 | `422 Upload and process a document…` | The account has no processed documents yet (expected for new users) |
 | OpenAI chat returns 401 | The key in root `.env` is invalid — paste a fresh one and restart |
