@@ -72,6 +72,7 @@ class DocumentOut(BaseModel):
     error_message: str | None = None
     created_at: datetime
     updated_at: datetime | None = None
+    owner_email: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -90,6 +91,9 @@ class ChatRequest(BaseModel):
     provider: Provider
     model_name: str = Field(min_length=1, max_length=128)
     document_ids: list[int] = Field(default_factory=list, max_length=50)
+    # Administrators only: restrict the search to specific users' documents.
+    # Ignored (and cleared) for regular accounts.
+    owner_ids: list[int] = Field(default_factory=list, max_length=50)
 
     @field_validator("question")
     @classmethod
@@ -165,6 +169,9 @@ class ProviderInfo(BaseModel):
 class ProviderList(BaseModel):
     providers: list[ProviderInfo]
     default_provider: str | None = None
+    # False when the caller's account cannot use external AI providers: the
+    # chat endpoint will then force local retrieval regardless of the request.
+    can_use_ai: bool = True
 
 
 class AnalyticsTotals(BaseModel):

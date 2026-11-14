@@ -22,7 +22,7 @@ from app.services.documents import (
 )
 from app.services.ingestion import (
     ingest_document,
-    rebuild_after_delete,
+    remove_document_points,
     remove_file_if_managed,
 )
 from app.services.vectorstore import VectorStoreError
@@ -43,7 +43,32 @@ def _owned_document(db: Session, user_id: int, document_id: int) -> Document:
 
 
 @router.get("", response_model=list[DocumentOut])
-def list_documents(user: User = Depends(current_user), db: Session = Depends(get_db)):
+def list_documents(
+    scope: str = "mine",
+    owner_id: int | None = None,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """List documents.
+
+    Regular users always receive only their own uploads. Administrators may
+    pass ``scope=all`` for every user's documents (each item includes
+    ``owner_email``) or ``owner_id=<id>`` for one specific user's documents.
+    """
+    if user.role == "admin" and (scope == "all" or owner_id is not None):
+        statement = select(Document).order_by(Document.created_at.desc())
+        if owner_id is not None:
+            statement = statement.where(Document.owner_id == owner_id)
+        documents = list(db.scalars(statement).all())
+        emails: dict[int, str] = {
+            row[0]: row[1] for row in db.execute(select(User.id, User.email)).all()
+        }
+        results = []
+        for document in documents:
+            out = DocumentOut.model_validate(document)
+            out.owner_email = emails.get(document.owner_id)
+            results.append(out)
+        return results
     return list(
         db.scalars(
             select(Document)
@@ -203,7 +228,7 @@ def delete_document(
     db.delete(document)
     db.flush()
     try:
-        rebuild_after_delete(db, user.id)
+        remove_document_points(db, document_id)
         record_audit(
             db,
             user.id,

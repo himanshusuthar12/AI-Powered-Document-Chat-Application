@@ -24,6 +24,7 @@ from typing import Any
 
 import requests
 import streamlit as st
+import streamlit.components.v1 as components
 
 # --------------------------------------------------------------------------
 # Configuration
@@ -122,6 +123,9 @@ class ApiClient:
             ):
                 refreshed = self.http.post(self._url("/auth/refresh"), timeout=60)
                 if refreshed.ok:
+                    # The refresh token rotates on every use; remember the new
+                    # pair so the browser copy can be updated on this rerun.
+                    st.session_state["auth_tokens"] = self.token_cookies()
                     response = self.http.request(
                         method,
                         self._url(path),
@@ -175,6 +179,24 @@ class ApiClient:
             raise ValueError(self.detail(response))
         return response.json()
 
+    def token_cookies(self) -> tuple[str, str]:
+        """The access/refresh tokens currently held by the cookie jar."""
+        return (
+            self.http.cookies.get("access_token") or "",
+            self.http.cookies.get("refresh_token") or "",
+        )
+
+    def set_token_cookies(self, access: str, refresh: str) -> None:
+        """Reinstall tokens (used when restoring a session after a reload).
+
+        The refresh token is scoped to ``/api/auth`` exactly like the backend
+        sets it, so it is only sent to the refresh endpoint.
+        """
+        if access:
+            self.http.cookies.set("access_token", access, path="/")
+        if refresh:
+            self.http.cookies.set("refresh_token", refresh, path="/api/auth")
+
     def logout(self) -> None:
         self.post("/auth/logout", retry_on_auth=False)
 
@@ -184,8 +206,17 @@ class ApiClient:
     def providers(self) -> dict:
         return self.get("/providers").json()
 
-    def documents(self) -> list[dict]:
-        return self.get("/documents").json()
+    def documents(
+        self,
+        scope: str | None = None,
+        owner_id: int | None = None,
+    ) -> list[dict]:
+        params: dict[str, Any] = {}
+        if scope:
+            params["scope"] = scope
+        if owner_id is not None:
+            params["owner_id"] = owner_id
+        return self.get("/documents", params=params or None).json()
 
     def upload_document(self, file_name: str, data: bytes) -> dict:
         response = self.post("/documents", files={"file": (file_name, data)})
@@ -205,17 +236,22 @@ class ApiClient:
             raise ValueError(self.detail(response))
 
     def chat(
-        self, question: str, provider: str, model_name: str, document_ids: list[int]
+        self,
+        question: str,
+        provider: str,
+        model_name: str,
+        document_ids: list[int],
+        owner_ids: list[int] | None = None,
     ) -> dict:
-        response = self.post(
-            "/chat",
-            json={
-                "question": question,
-                "provider": provider,
-                "model_name": model_name,
-                "document_ids": document_ids,
-            },
-        )
+        body: dict[str, Any] = {
+            "question": question,
+            "provider": provider,
+            "model_name": model_name,
+            "document_ids": document_ids,
+        }
+        if owner_ids is not None:
+            body["owner_ids"] = owner_ids
+        response = self.post("/chat", json=body)
         if not response.ok:
             raise ValueError(self.detail(response))
         return response.json()
@@ -517,15 +553,18 @@ def init_state() -> None:
 
 
 def sign_out() -> None:
-    st.session_state.client.logout()
+    with contextlib.suppress(Exception):
+        st.session_state.client.logout()
     st.session_state.user = None
     st.session_state.messages = []
+    st.session_state.auth_tokens = "clear"
     st.rerun()
 
 
 def force_login(message: str) -> None:
     st.session_state.user = None
     st.session_state.messages = []
+    st.session_state.auth_tokens = "clear"
     if message:
         st.warning(message)
     st.rerun()
@@ -539,12 +578,79 @@ def require_login() -> None:
 
 
 # --------------------------------------------------------------------------
+# Browser-side session persistence
+# --------------------------------------------------------------------------
+#
+# A browser refresh destroys the Streamlit websocket session, together with
+# the server-side cookie jar. To keep the user signed in across reloads the
+# tokens are mirrored into browser cookies ("dca_at" / "dca_rt") by a tiny
+# script, and read back through st.context.cookies on the next page load.
+
+
+def _browser_auth_script(tokens: tuple[str, str] | str) -> str:
+    if tokens == "clear":
+        payload = {
+            "dca_at": "document.cookie='dca_at=; path=/; SameSite=Lax; max-age=0'",
+            "dca_rt": "document.cookie='dca_rt=; path=/; SameSite=Lax; max-age=0'",
+        }
+    else:
+        access, refresh = tokens
+        payload = {
+            "dca_at": (
+                f"document.cookie='dca_at={access}; path=/; SameSite=Lax; max-age=604800'"
+            ),
+            "dca_rt": (
+                f"document.cookie='dca_rt={refresh}; path=/; SameSite=Lax; max-age=604800'"
+            ),
+        }
+    lines = ";".join(f"try{{{value}}}catch(e){{}}" for value in payload.values())
+    return f"<script>(function(){{{lines}}})()</script>"
+
+
+def sync_browser_auth() -> None:
+    """Mirror the current tokens into the browser whenever they rotate."""
+    tokens = st.session_state.get("auth_tokens")
+    if tokens == st.session_state.get("auth_synced"):
+        return
+    if tokens:
+        st.session_state.auth_synced = tokens
+        # st.markdown strips <script> tags even with unsafe_allow_html=True,
+        # so the cookie writer runs inside a zero-height component iframe.
+        # Component iframes are rendered from srcdoc and therefore inherit
+        # the app's origin, letting document.cookie write on the same domain
+        # st.context.cookies later reads back after a page reload.
+        components.html(_browser_auth_script(tokens), height=0)
+
+
+def restore_session() -> None:
+    """Rebuild the API session from the browser's token cookies after reload."""
+    try:
+        cookies = st.context.cookies
+    except Exception:
+        return
+    refresh_token = cookies.get("dca_rt")
+    if not refresh_token:
+        return
+    client: ApiClient = st.session_state.client
+    client.set_token_cookies(cookies.get("dca_at") or "", refresh_token)
+    try:
+        user = client.me()
+    except (PermissionError, requests.RequestException):
+        st.session_state.auth_tokens = "clear"
+        return
+    st.session_state.user = user
+    # The refresh token rotated during the restore; mirror the new pair.
+    st.session_state.auth_tokens = client.token_cookies()
+
+
+# --------------------------------------------------------------------------
 # Login page
 # --------------------------------------------------------------------------
 
 
 def login_page() -> None:
     apply_theme()
+    sync_browser_auth()
     client: ApiClient = st.session_state.client
 
     with st.sidebar:
@@ -571,6 +677,7 @@ def login_page() -> None:
             else:
                 st.session_state.user = user
                 st.session_state.messages = []
+                st.session_state.auth_tokens = client.token_cookies()
                 st.rerun()
 
 
@@ -586,7 +693,6 @@ def chat_page() -> None:
 
     try:
         payload = client.providers()
-        documents = client.documents()
     except (PermissionError, requests.RequestException) as exc:
         handle_api_failure(exc)
         return
@@ -606,14 +712,48 @@ def chat_page() -> None:
     if st.session_state.model_name not in models:
         st.session_state.model_name = models[0]
 
+    is_admin = user.get("role") == "admin"
+    ai_enabled = bool(payload.get("can_use_ai", True))
+
+    try:
+        if is_admin:
+            scope_choice = st.session_state.setdefault("admin_scope", "My documents")
+            if scope_choice == "All users":
+                documents = client.documents(scope="all")
+            elif scope_choice == "Specific user":
+                members = client.users()
+                if members:
+                    chosen = st.session_state.setdefault("admin_scope_user", None)
+                    valid = (
+                        next((m for m in members if m["id"] == chosen), None)
+                        or members[0]
+                    )
+                    documents = client.documents(owner_id=valid["id"])
+                else:
+                    documents = []
+            else:
+                documents = client.documents()
+        else:
+            documents = client.documents()
+    except (PermissionError, requests.RequestException) as exc:
+        handle_api_failure(exc)
+        return
+
     ready = [doc for doc in documents if doc["status"] == "ready"]
-    doc_labels = {doc["id"]: doc["filename"] for doc in ready}
+    doc_labels: dict[int, str] = {}
+    for doc in ready:
+        label = doc["filename"]
+        owner_email = doc.get("owner_email")
+        if owner_email:
+            label = f"{label} — {owner_email}"
+        doc_labels[doc["id"]] = label
     doc_scope = st.session_state.doc_scope or []
     doc_scope = [doc_id for doc_id in doc_scope if doc_id in doc_labels]
 
-    if not user.get("can_use_ai", True):
-        st.info("Your account does not have AI access.")
-        return
+    if not ai_enabled:
+        st.info(
+            "AI mode is disabled for your account — answers use local retrieval only."
+        )
 
     for message in st.session_state.messages:
         with st.chat_message(message["role"]):
@@ -649,6 +789,29 @@ def chat_page() -> None:
         if st.session_state.model_name not in active_models:
             st.session_state.model_name = active_models[0]
         st.selectbox("Model", active_models, key="model_name")
+        if is_admin:
+            st.selectbox(
+                "Search scope",
+                ["My documents", "All users", "Specific user"],
+                key="admin_scope",
+            )
+            if st.session_state.admin_scope == "Specific user":
+                members = client.users()
+                if members:
+                    chosen = st.session_state.setdefault("admin_scope_user", None)
+                    valid = (
+                        next((m for m in members if m["id"] == chosen), None)
+                        or members[0]
+                    )
+                    st.selectbox(
+                        "User",
+                        [m["id"] for m in members],
+                        index=[m["id"] for m in members].index(valid["id"]),
+                        format_func=lambda value: next(
+                            m["email"] for m in members if m["id"] == value
+                        ),
+                        key="admin_scope_user",
+                    )
         st.multiselect(
             "Search in specific documents (empty = all)",
             options=list(doc_labels),
@@ -659,11 +822,16 @@ def chat_page() -> None:
         question = st.chat_input("Message Document Intelligence…")
 
     provider_label = labels[st.session_state.provider_id]
-    scope_label = (
-        f"{len(doc_scope)} of {len(doc_labels)} documents"
-        if doc_scope
-        else "all documents"
-    )
+    if doc_scope:
+        scope_label = f"{len(doc_scope)} of {len(doc_labels)} documents"
+    elif is_admin:
+        scope_label = {
+            "My documents": "my documents",
+            "All users": "all users' documents",
+            "Specific user": "a specific user's documents",
+        }.get(st.session_state.get("admin_scope", "My documents"), "all documents")
+    else:
+        scope_label = "all documents"
     st.markdown(
         f'<div class="dca-composer-hint">{provider_label} · '
         f"{st.session_state.model_name} · {scope_label}</div>",
@@ -678,6 +846,14 @@ def chat_page() -> None:
     selection = [
         doc_id for doc_id in (st.session_state.doc_scope or []) if doc_id in doc_labels
     ]
+    admin_owner_ids: list[int] | None = None
+    if is_admin:
+        if st.session_state.get("admin_scope") == "All users":
+            admin_owner_ids = None
+        elif st.session_state.get("admin_scope") == "Specific user":
+            admin_owner_ids = [st.session_state.get("admin_scope_user") or user["id"]]
+        else:
+            admin_owner_ids = [user["id"]]
 
     st.session_state.messages.append({"role": "user", "content": question.strip()})
     with st.chat_message("user"):
@@ -690,7 +866,11 @@ def chat_page() -> None:
         with st.spinner("Thinking…"):
             try:
                 result = client.chat(
-                    question.strip(), provider_id, model_name, selection
+                    question.strip(),
+                    provider_id,
+                    model_name,
+                    selection,
+                    owner_ids=admin_owner_ids,
                 )
             except ValueError as exc:
                 st.error(str(exc))
@@ -750,6 +930,7 @@ def render_citations(citations: list[dict]) -> None:
 
 def documents_page() -> None:
     client: ApiClient = st.session_state.client
+    user = st.session_state.user
     st.subheader("Documents")
 
     uploaded = st.file_uploader(
@@ -773,8 +954,18 @@ def documents_page() -> None:
             st.success(f"Processed {len(uploaded)} file(s).")
         st.rerun()
 
+    is_admin = user.get("role") == "admin"
+    view_all = False
+    if is_admin:
+        view_all = (
+            st.selectbox(
+                "View", ["My documents", "All users' documents"], key="doc_view"
+            )
+            == "All users' documents"
+        )
+
     try:
-        documents = client.documents()
+        documents = client.documents(scope="all") if view_all else client.documents()
     except (PermissionError, requests.RequestException) as exc:
         handle_api_failure(exc)
         return
@@ -782,17 +973,20 @@ def documents_page() -> None:
     status_icons = {"ready": "✅", "processing": "⏳", "error": "❌", "pending": "🕒"}
     rows = []
     for document in documents:
-        rows.append(
-            {
-                "id": document["id"],
-                "file": document["filename"],
-                "status": f"{status_icons.get(document['status'], '•')} {document['status']}",
-                "chunks": document["chunk_count"],
-                "size": format_bytes(document["size_bytes"]),
-                "uploaded": format_timestamp(document["created_at"]),
-                "error": document.get("error_message") or "",
-            }
-        )
+        row = {
+            "id": document["id"],
+            "file": document["filename"],
+            "status": f"{status_icons.get(document['status'], '•')} {document['status']}",
+            "chunks": document["chunk_count"],
+            "size": format_bytes(document["size_bytes"]),
+            "uploaded": format_timestamp(document["created_at"]),
+            "error": document.get("error_message") or "",
+        }
+        if view_all:
+            owner = document.get("owner_email")
+            ordered = {"id": row["id"], "owner": owner or "-", **row}
+            row = ordered
+        rows.append(row)
     if rows:
         st.dataframe(rows, use_container_width=True, hide_index=True)
     else:
@@ -802,7 +996,16 @@ def documents_page() -> None:
         if not documents:
             st.caption("Nothing to manage yet.")
             return
-        doc_labels = {doc["id"]: doc["filename"] for doc in documents}
+        # Only the caller's own documents can be reprocessed or deleted.
+        try:
+            own_documents = client.documents()
+        except (PermissionError, requests.RequestException) as exc:
+            handle_api_failure(exc)
+            return
+        doc_labels = {doc["id"]: doc["filename"] for doc in own_documents}
+        if not doc_labels:
+            st.caption("You have no personal documents to manage yet.")
+            return
         chosen = st.selectbox(
             "Document",
             list(doc_labels),
@@ -1161,6 +1364,7 @@ def handle_api_failure(exc: Exception) -> None:
 def workspace() -> None:
     client: ApiClient = st.session_state.client
     apply_theme()
+    sync_browser_auth()
     sidebar(client)
     nav = st.session_state.get("nav", "Chat")
     page_map = {
@@ -1181,7 +1385,14 @@ def main() -> None:
     )
     init_state()
     st.session_state.setdefault("client", ApiClient(API_URL))
+    st.session_state.setdefault("auth_tokens", None)
+    st.session_state.setdefault("auth_synced", None)
 
+    if st.session_state.user is None:
+        # After a browser reload the cookie jar is gone; rebuild it from the
+        # tokens the browser kept (the auto-refresh inside me() rotates them).
+        with contextlib.suppress(Exception):
+            restore_session()
     if st.session_state.user is None:
         # A 401 without a refresh cookie is normal before the first login.
         with contextlib.suppress(PermissionError, requests.RequestException):

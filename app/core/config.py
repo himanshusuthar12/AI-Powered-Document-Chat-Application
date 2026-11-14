@@ -77,6 +77,14 @@ class Settings(BaseSettings):
     provider_models_json: str = ""
     model_pricing_json: str = "{}"
 
+    # Qdrant vector database. With no QDRANT_URL the app runs an embedded,
+    # file-persisted instance under <vector_dir>/qdrant (no server needed).
+    qdrant_url: str | None = None
+    qdrant_api_key: str | None = None
+    qdrant_collection: str = "document_chunks"
+    qdrant_local_path: str = "./vector_data/qdrant"
+    qdrant_auto_backfill: bool = True
+
     cost_buffer_amount: float = 0.001
     cost_buffer_type: str = "flat"
     cost_currency: str = "USD"

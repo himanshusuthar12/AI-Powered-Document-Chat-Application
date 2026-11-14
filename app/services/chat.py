@@ -112,15 +112,27 @@ def _failure_reason(exc: Exception) -> str:
 
 
 def answer(
-    user_id: int,
+    user,
     question: str,
     provider: str,
     model_name: str,
     document_ids: list[int] | None = None,
+    owner_ids: list[int] | None = None,
 ) -> dict:
+    """Answer ``question`` for the authenticated principal.
+
+    Retrieval is role-scoped: regular users search their own documents only,
+    administrators may widen the search with ``owner_ids`` (or search every
+    user when ``owner_ids`` is empty and no ``document_ids`` are given).
+    """
     started = time.perf_counter()
     try:
-        sources = search(user_id, question, document_ids=document_ids)
+        sources = search(
+            user,
+            question,
+            document_ids=document_ids,
+            owner_ids=owner_ids,
+        )
     except VectorStoreError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
@@ -181,7 +193,8 @@ def answer(
         raise
     except Exception as exc:
         logger.exception(
-            "LLM request failed", extra={"user_id": user_id, "provider": provider}
+            "LLM request failed",
+            extra={"user_id": getattr(user, "id", None), "provider": provider},
         )
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,

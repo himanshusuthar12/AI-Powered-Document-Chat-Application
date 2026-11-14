@@ -23,6 +23,7 @@ from app.core.middleware import RequestContextMiddleware, SecurityHeadersMiddlew
 from app.core.ratelimit import limiter
 from app.core.security import hash_password, validate_password_strength
 from app.models import RefreshSession, User, utc_now
+from app.services.ingestion import maybe_backfill
 
 configure_logging()
 logger = logging.getLogger(__name__)
@@ -92,6 +93,9 @@ async def lifespan(_: FastAPI):
                 db.commit()
             bootstrap_initial_admin()
         check_database()
+        if inspect(engine).has_table("documents"):
+            with SessionLocal() as db:
+                maybe_backfill(db)
     except Exception:
         logger.exception("Database readiness check failed")
     if not any(
