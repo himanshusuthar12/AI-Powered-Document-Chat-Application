@@ -85,6 +85,18 @@ class Settings(BaseSettings):
     qdrant_local_path: str = "./vector_data/qdrant"
     qdrant_auto_backfill: bool = True
 
+    # Speech services (speech-to-text / text-to-speech).
+    # "auto" resolves at call time: OpenAI when a key is configured, the
+    # free local models otherwise. Explicit values force a provider.
+    stt_provider: str = "auto"  # auto | openai | free
+    tts_provider: str = "auto"  # auto | openai | elevenlabs | free
+    elevenlabs_api_key: str | None = None
+    elevenlabs_voice_id: str = "21m00Tcm4TlvDq8ikWAM"
+    local_stt_model: str = "tiny"  # faster-whisper size: tiny/base/small/...
+    local_tts_model: str = "en_US-amy-medium"  # Piper voice (or facebook/mms-tts-eng)
+    voice_models_dir: str = "./voice_models"
+    speech_warmup: bool = True
+
     cost_buffer_amount: float = 0.001
     cost_buffer_type: str = "flat"
     cost_currency: str = "USD"
@@ -189,7 +201,7 @@ class Settings(BaseSettings):
                 hide_password=False
             )
 
-        for field in ("upload_dir", "vector_dir", "backup_dir"):
+        for field in ("upload_dir", "vector_dir", "backup_dir", "voice_models_dir"):
             path = Path(getattr(self, field)).expanduser()
             if not path.is_absolute():
                 path = (API_DIR / path).resolve()

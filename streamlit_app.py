@@ -17,6 +17,7 @@ variable, ``VITE_PROXY_TARGET`` from the project-root ``.env``, then
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import threading
 import time
 from pathlib import Path
@@ -103,6 +104,7 @@ class ApiClient:
         path: str,
         *,
         json: dict | None = None,
+        data: dict | None = None,
         files: dict | None = None,
         params: dict | None = None,
         retry_on_auth: bool = True,
@@ -112,6 +114,7 @@ class ApiClient:
                 method,
                 self._url(path),
                 json=json,
+                data=data,
                 files=files,
                 params=params,
                 timeout=180,
@@ -130,6 +133,7 @@ class ApiClient:
                         method,
                         self._url(path),
                         json=json,
+                        data=data,
                         files=files,
                         params=params,
                         timeout=180,
@@ -255,6 +259,27 @@ class ApiClient:
         if not response.ok:
             raise ValueError(self.detail(response))
         return response.json()
+
+    def speech_providers(self) -> dict:
+        return self.get("/speech/providers").json()
+
+    def transcribe(self, audio: bytes, filename: str, provider: str = "auto") -> dict:
+        response = self.post(
+            "/speech/transcribe",
+            files={"file": (filename, audio)},
+            data={"provider": provider},
+            retry_on_auth=True,
+        )
+        if not response.ok:
+            raise ValueError(self.detail(response))
+        return response.json()
+
+    def tts(self, text: str, provider: str = "auto") -> tuple[bytes, str]:
+        response = self.post("/speech/tts", json={"text": text, "provider": provider})
+        if not response.ok:
+            raise ValueError(self.detail(response))
+        mime = response.headers.get("Content-Type", "audio/wav").split(";")[0]
+        return response.content, mime
 
     def history(self, page: int, page_size: int, filters: dict) -> dict:
         return self.get(
@@ -771,6 +796,9 @@ def chat_page() -> None:
                         f'<div class="dca-assistant-meta">{meta}</div>',
                         unsafe_allow_html=True,
                     )
+                audio = message.get("audio")
+                if audio:
+                    st.audio(audio[0], format=audio[1])
 
     # Composer bar: (＋) scope popup on the left, chat input on the right.
     composer_plus, composer_main = st.columns([0.7, 10.9], gap="small")
@@ -818,6 +846,9 @@ def chat_page() -> None:
             format_func=lambda value: doc_labels[value],
             key="doc_scope",
         )
+        st.divider()
+        st.toggle("🔊 Speak answers", key="speak_answers")
+        st.audio_input("🎙 Ask with your voice", key="mic_audio")
     with composer_main:
         question = st.chat_input("Message Document Intelligence…")
 
@@ -839,7 +870,26 @@ def chat_page() -> None:
     )
 
     if not question or not question.strip():
-        return
+        # A freshly recorded microphone clip is transcribed and used as the
+        # question instead (processed once per recording via a hash guard).
+        mic_value = st.session_state.get("mic_audio")
+        if mic_value is not None:
+            digest = hashlib.md5(mic_value.getvalue()).hexdigest()
+            if st.session_state.get("mic_hash") != digest:
+                st.session_state.mic_hash = digest
+                with st.spinner("Transcribing your voice…"):
+                    try:
+                        voice = client.transcribe(
+                            mic_value.getvalue(),
+                            mic_value.name or "voice.wav",
+                            "auto",
+                        )
+                    except (ValueError, requests.RequestException) as exc:
+                        st.error(f"Voice input failed: {exc}")
+                    else:
+                        question = voice.get("text", "").strip()
+        if not question:
+            return
 
     provider_id = st.session_state.provider_id
     model_name = st.session_state.model_name
@@ -892,6 +942,15 @@ def chat_page() -> None:
             f'<div class="dca-assistant-meta">{meta}</div>',
             unsafe_allow_html=True,
         )
+        answer_audio = None
+        if st.session_state.get("speak_answers"):
+            with st.spinner("Synthesizing audio…"):
+                try:
+                    audio_bytes, mime = client.tts(result["response"], "auto")
+                    st.audio(audio_bytes, format=mime)
+                    answer_audio = (audio_bytes, mime)
+                except (ValueError, requests.RequestException) as exc:
+                    st.warning(f"Text-to-speech unavailable: {exc}")
 
     st.session_state.messages.append(
         {
@@ -899,6 +958,7 @@ def chat_page() -> None:
             "content": result["response"],
             "citations": result["citations"],
             "meta": meta,
+            **({"audio": answer_audio} if answer_audio else {}),
         }
     )
 
@@ -1033,6 +1093,112 @@ def documents_page() -> None:
                 handle_api_failure(exc)
                 return
             st.rerun()
+
+
+# --------------------------------------------------------------------------
+# Voice lab page (speech-to-text and text-to-speech)
+# --------------------------------------------------------------------------
+
+
+def voice_page() -> None:
+    client: ApiClient = st.session_state.client
+    st.subheader("Voice lab")
+
+    try:
+        info = client.speech_providers()
+    except (PermissionError, requests.RequestException) as exc:
+        handle_api_failure(exc)
+        return
+
+    stt, tts = info["stt"], info["tts"]
+    st.caption(
+        f"Auto-resolved — speech→text: **{stt['resolved']}** · "
+        f"text→speech: **{tts['resolved']}**"
+    )
+
+    stt_tab, tts_tab = st.tabs(["🎙 Speech → Text", "🔊 Text → Speech"])
+
+    with stt_tab:
+        stt_options = ["Auto"]
+        stt_map = {"Auto": "auto"}
+        if stt.get("openai") and info.get("can_use_ai"):
+            stt_options.append("OpenAI Whisper")
+            stt_map["OpenAI Whisper"] = "openai"
+        stt_options.append(f"Free (local Whisper · {stt['free_model']})")
+        stt_map[stt_options[-1]] = "free"
+        stt_choice = st.selectbox("Engine", stt_options, key="stt_engine")
+
+        recorded = st.audio_input("Record from your microphone", key="lab_mic")
+        uploaded = st.file_uploader(
+            "…or upload an audio file (wav/mp3/m4a/ogg)",
+            type=["wav", "mp3", "m4a", "ogg", "webm"],
+            key="lab_audio_file",
+        )
+        audio_file = recorded or uploaded
+        if st.button("Transcribe", type="primary", disabled=audio_file is None):
+            data = recorded.getvalue() if recorded else uploaded.getvalue()
+            name = (
+                recorded.name
+                if recorded
+                else (uploaded.name if uploaded else "audio.wav")
+            )
+            with st.spinner("Transcribing…"):
+                try:
+                    result = client.transcribe(data, name, stt_map[stt_choice])
+                except ValueError as exc:
+                    st.error(str(exc))
+                except (PermissionError, requests.RequestException) as exc:
+                    handle_api_failure(exc)
+                else:
+                    st.success(
+                        f"{result['provider']} · {result['model']} · "
+                        f"{result['seconds']}s"
+                    )
+                    st.text_area(
+                        "Transcript",
+                        value=result["text"],
+                        height=160,
+                        key="stt_result",
+                    )
+
+    with tts_tab:
+        tts_options = ["Auto"]
+        tts_map = {"Auto": "auto"}
+        if tts.get("openai") and info.get("can_use_ai"):
+            tts_options.append("OpenAI")
+            tts_map["OpenAI"] = "openai"
+        if tts.get("elevenlabs") and info.get("can_use_ai"):
+            tts_options.append("ElevenLabs")
+            tts_map["ElevenLabs"] = "elevenlabs"
+        tts_options.append(f"Free (offline · {tts['free_model']})")
+        tts_map[tts_options[-1]] = "free"
+        tts_choice = st.selectbox("Engine", tts_options, key="tts_engine")
+
+        text = st.text_area(
+            "Text to speak",
+            value="",
+            max_chars=4000,
+            height=140,
+            key="tts_text",
+        )
+        if st.button("Generate audio", type="primary", disabled=not text.strip()):
+            with st.spinner("Synthesizing…"):
+                try:
+                    audio_bytes, mime = client.tts(text.strip(), tts_map[tts_choice])
+                except ValueError as exc:
+                    st.error(str(exc))
+                except (PermissionError, requests.RequestException) as exc:
+                    handle_api_failure(exc)
+                else:
+                    provider_used = None
+                    if tts_choice == "Auto":
+                        # The resolved provider is echoed by the backend.
+                        provider_used = tts["resolved"]
+                    st.caption(
+                        f"Engine: {provider_used or tts_choice.lower()} · "
+                        f"{len(audio_bytes) / 1024:.0f} KB"
+                    )
+                    st.audio(audio_bytes, format=mime)
 
 
 # --------------------------------------------------------------------------
@@ -1302,7 +1468,7 @@ def sidebar(client: ApiClient) -> None:
         st.divider()
         nav_home = st.radio(
             "Workspace",
-            ["Chat", "Documents"]
+            ["Chat", "Documents", "Voice"]
             + (["History & cost", "Users"] if user["role"] == "admin" else []),
             label_visibility="collapsed",
         )
@@ -1370,6 +1536,7 @@ def workspace() -> None:
     page_map = {
         "Chat": chat_page,
         "Documents": documents_page,
+        "Voice": voice_page,
         "History & cost": history_page,
         "Users": users_page,
     }

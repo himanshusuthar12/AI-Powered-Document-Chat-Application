@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
@@ -223,3 +223,22 @@ class SessionInfo(BaseModel):
 
 class SessionList(BaseModel):
     sessions: list[SessionInfo]
+
+
+class TTSRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+    provider: str = Field(default="auto", max_length=32)
+
+
+class TranscriptionOut(BaseModel):
+    text: str
+    provider: str
+    model: str
+    seconds: float
+    language: str | None = None
+
+
+class SpeechProvidersOut(BaseModel):
+    can_use_ai: bool
+    stt: dict[str, Any]
+    tts: dict[str, Any]
