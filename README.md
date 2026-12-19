@@ -12,10 +12,9 @@ assistant, and a polished Streamlit client with persisted sessions.
 
 ## Product demo
 
-![AI-Powered Document Chat Application demo](./assets/demo.mp4)
+https://github.com/user-attachments/assets/d32df445-ab1b-4dbb-ac22-dc53f16b9422
 
-> If the video preview does not appear in your browser, open the
-> [demo video directly](./assets/demo.mp4).
+> If the player does not appear, [open the demo video directly](./assets/demo.mp4).
 
 ---
 
