@@ -38,7 +38,7 @@ Streamlit client with browser-persisted sessions.
 | **Providers** | OpenAI, Anthropic, Google Gemini, and a free **local retrieval** mode (no LLM needed) |
 | **Speech-to-text** | OpenAI Whisper API, or free offline **faster-whisper** (int8, CPU-optimized) |
 | **Text-to-speech** | OpenAI TTS, ElevenLabs turbo, or free offline Hugging Face MMS-VITS |
-| **Buddy assistant** | Hands-free, voice-only wake-word assistant: listens, detects speech, speaks replies aloud (time/date, Wikipedia, calculator, websites, jokes + optional AI chat) |
+| **Buddy assistant** | Hands-free, voice-only wake-word assistant: listens, detects speech, answers aloud from time/date, Wikipedia, calculator, websites, jokes **and your uploaded documents**, with voice-controlled document chat, provider/model options and citations |
 | **RBAC** | Admins see/manage everything; users see only their own documents; per-account AI-mode switch |
 | **Auth** | Argon2 password hashing, JWT access/refresh cookies with rotation & reuse detection, session list, revoke-all |
 | **UI** | Streamlit client: dark/light themes, ChatGPT-style composer, browser-persisted login across refresh |
@@ -96,10 +96,10 @@ AI-Powered Document Chat Application/   ← MAIN directory: everything lives her
 │   │   ├── chat.py             # answer pipeline (retrieval → LLM or local)
 │   │   ├── providers.py        # provider registry & availability
 │   │   ├── speech.py           # hybrid STT/TTS engine
-│   │   └── buddy.py            # Buddy assistant: wake word, built-in skills, AI fallback
+│   │   └── buddy.py            # Buddy assistant: wake word, built-in skills, document/AI chat
 │   ├── ui/
 │   │   └── buddy_widget/
-│   │       └── index.html      # voice-only Buddy widget (mic, VAD, orb, captions, audio playback)
+│   │       └── index.html      # voice-only Buddy widget (mic, VAD, orb, model options, doc chat, citations, audio playback)
 │   └── main.py                 # FastAPI app, lifespan (backfill + speech warmup)
 ├── streamlit_app.py            # the Streamlit client
 ├── tests/                      # pytest suite
@@ -234,8 +234,16 @@ On startup the backend:
   and answers the same sentence; while awake no wake word is needed. Say
   **“go to sleep”** / **“goodbye”** to dismiss it. Live captions and recent
   exchanges are shown for accessibility, website actions appear as link buttons,
-  and the `＋` composer is not needed. Built-in skills: time/date, Wikipedia,
-  calculator, opening websites, web search, jokes, help and AI chat.
+  citation chips list the document sources, and the `＋` composer is not needed.
+  Inside the voice widget, **Provider** / **Model** selectors let you switch the
+  model (the chosen model drives document chat and AI chat) and the
+  **📄 Document chat** toggle answers every question from your uploaded
+  documents. You can also trigger document chat by voice without the toggle:
+  *“Hey Buddy, according to my documents, what is the refund policy?”*,
+  *“ask my documents for the project deadline”*, *“what does my document say
+  about leave?”*. The answer is shown with source chips and read aloud. Built-in
+  skills: time/date, Wikipedia, calculator, opening websites, web search, jokes,
+  help, document chat and AI chat.
 - **Documents** — upload, process, re-process, delete. Admins can switch between
   *My documents* and *All users' documents* (owner column shown).
 - **History & cost** (admin) — all exchanges with provider, tokens and cost,
@@ -264,13 +272,14 @@ All endpoints are prefixed with `/api` and (except auth) require the auth cookie
 | DELETE | `/documents/{id}` | owner | Delete document + its vectors |
 | GET | `/providers` | any | Available chat providers (`can_use_ai` flag included) |
 | POST | `/chat` | any | RAG answer (accepts admin `owner_ids` scoping) |
+| GET | `/buddy/status` | any | Buddy wake words, skills, `can_use_ai`, plus chat-option `providers` + `default_provider` |
+| POST | `/buddy/message` | any | One Buddy utterance (`{message, awake}`) → reply, new awake state, action |
+| POST | `/buddy/chat` | any | Voice-controlled Buddy turn with built-in skills, **document chat** and model options (`{message, awake, provider?, model_name?, document_mode?, document_ids?, owner_ids?}`) → reply, citations, `history_id` |
 | GET | `/history` | any | Own history; admins see all |
 | GET | `/analytics` | admin | Usage, token & cost aggregates |
 | GET | `/speech/providers` | any | Resolved STT/TTS providers |
 | POST | `/speech/transcribe` | any | Audio file → text (multipart `file`, `provider` form field) |
 | POST | `/speech/tts` | any | Text → audio bytes (`{text, provider}` JSON) |
-| GET | `/buddy/status` | any | Buddy wake words, skills and `can_use_ai` flag |
-| POST | `/buddy/message` | any | One Buddy utterance (`{message, awake}`) → reply, new awake state, action |
 | GET | `/health/live` · `/health/ready` | public | Liveness / readiness |
 
 Interactive docs: **`http://127.0.0.1:8002/api/docs`**.
@@ -285,7 +294,7 @@ Interactive docs: **`http://127.0.0.1:8002/api/docs`**.
 | Chat search scope | Own documents only | My documents / All users / Specific user (`owner_ids`) |
 | LLM providers | Only if `can_use_ai` — otherwise **local retrieval only** | All configured providers |
 | Speech providers | Forced to the **free local** models | Auto/OpenAI/ElevenLabs/free |
-| Buddy assistant | All built-in skills; AI chat only if `can_use_ai` | Built-in skills + AI chat |
+| Buddy assistant | All built-in skills; document chat via local retrieval; AI chat only if `can_use_ai` | Built-in skills + document chat + AI chat using configured providers/models |
 | User management, analytics | — | ✔ |
 
 Enforcement is layered: the UI hides options, the API validates, and Qdrant
@@ -358,14 +367,33 @@ hint, and `intent` is `"ignored"`).
 | Open websites | `Hey Buddy, open YouTube` · `open github.com` | One-click link button (unknown sites → Google search) |
 | Web search | `search for today's weather` | Google search link button |
 | Small talk | `hello`, `who are you`, `help`, `tell me a joke`, `thanks` | Friendly reply / help menu |
-| AI chat | `Hey Buddy, write a poem about clouds` | Configured LLM provider (only if `can_use_ai`) |
+| **Document chat** | `Hey Buddy, according to my documents, what is the refund policy?` · `ask my documents for the project deadline` · or switch **📄 Document chat** on and ask anything | RAG answer from your uploaded documents + citation chips + spoken reply (same pipeline as Chat, recorded in query history) |
+| AI chat | `Hey Buddy, write a poem about clouds` | Selected provider/model (only if `can_use_ai`) |
+
+**Document chat & model options** — `POST /api/buddy/chat` extends Buddy turns
+with document-grounded answers. Built-in skills still run first, then any
+question containing a document phrase (or any question while `document_mode`
+is on) goes through the same retrieval pipeline as Chat: RBAC-scoped Qdrant
+search, optional LLM answer or free local retrieval, saved to query history,
+and returned with `citations` plus `history_id`. The provider/model comes from
+the request (`provider`, `model_name`); omit them to use the default from
+`/api/buddy/status`, which also lists every configured provider and its models
+for the Buddy **Provider** / **Model** selectors. The chosen model is used for
+both document chat and free-form AI chat. When document lookup cannot answer
+(no ready documents, no matching content, or the LLM provider is unreachable)
+Buddy returns a spoken guidance reply with `intent: "document"` and empty
+`citations` instead of an HTTP error, so the voice assistant can read it aloud.
+Accounts with `can_use_ai=false` see only **Local retrieval** and are forced to
+`local / semantic-retrieval` server-side; they can still search their own
+documents without any external LLM.
 
 **AI fallback & RBAC** — Built-in skills are deterministic, need no API key and
 work for every account, including accounts with AI mode disabled. Unknown
-questions go to the best configured LLM provider (same registry as document chat,
-ordered by the default provider) only when `can_use_ai=true`; if the provider
-fails or no key is configured, Buddy replies with a built-in-skills suggestion.
-AI-disabled accounts never reach an external LLM through Buddy.
+questions go to the selected or best configured LLM provider (same registry as
+document chat, ordered by the default provider) only when `can_use_ai=true`; if
+the provider fails or no key is configured, Buddy replies with a
+built-in-skills suggestion. AI-disabled accounts never reach an external LLM
+through Buddy.
 
 **Voice-only interface** — the Buddy page renders a custom Streamlit voice
 widget (`app/ui/buddy_widget/index.html`, self-contained HTML/CSS/JS, no external
@@ -373,8 +401,12 @@ CDN). It captures the microphone with the browser's Web Audio + MediaRecorder
 APIs and detects speech locally (RMS threshold with an adaptive noise floor and
 an 850 ms pause detector). Each detected utterance is sent to the Streamlit
 backend, which runs **STT → Buddy → TTS** through the hybrid speech API, and the
-resulting audio is sent back to the widget and played automatically. There is
-no text input on this page: the orb, captions and recent-list are display-only.
+resulting audio is sent back to the widget and played automatically. The widget
+also shows **Provider** and **Model** selects and a **📄 Document chat** toggle;
+changes are sent back as component values, stored in the Streamlit session, and
+included in every `/api/buddy/chat` turn. There is no text input on this page:
+the orb, captions, citation chips and recent-list are display-only, and the
+selects/toggle are the only controls.
 
 | Orb state | Meaning |
 |---|---|
@@ -395,13 +427,21 @@ window instead.
 curl -X POST http://127.0.0.1:8002/api/buddy/message \
   -H "Content-Type: application/json" -b cookies.txt \
   -d '{"message": "Hey Buddy, what time is it?", "awake": false}'
+
+# Voice-controlled document chat with an explicit provider/model
+curl -X POST http://127.0.0.1:8002/api/buddy/chat \
+  -H "Content-Type: application/json" -b cookies.txt \
+  -d '{"message": "Hey Buddy, according to my documents, what is the refund policy?", "awake": false, "provider": "local", "model_name": "semantic-retrieval"}'
 ```
 
 Response fields: `reply`, `intent` (`wake`, `sleep`, `ignored`, `time`, `date`,
 `datetime`, `wikipedia`, `calculate`, `open_url`, `search`, `greeting`,
-`identity`, `help`, `joke`, `thanks`, `chat`, `unknown`), `activated`, `awake`,
-`sleeping`, `action` (`{type, url, label}` for links), `provider`, `model`,
-`seconds`.
+`identity`, `help`, `joke`, `thanks`, `chat`, `document`, `unknown`),
+`activated`, `awake`, `sleeping`, `action` (`{type, url, label}` for links),
+`provider`, `model`, `seconds`. The `/api/buddy/chat` response adds `citations`
+(`document_id`, `filename`, `page_number`, `section`, `excerpt`, …) and
+`history_id` (present when the turn was answered from documents; `null` for
+skills/failures).
 
 ---
 

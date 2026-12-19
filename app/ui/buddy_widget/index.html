@@ -240,6 +240,78 @@
   .btn.ghost:hover { filter: brightness(1.15); }
   .btn.small { padding: 8px 16px; font-size: 0.84rem; }
 
+  /* --------------------------------------------------------------- options */
+  .options {
+    margin-top: 14px;
+    padding-top: 13px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: flex-end;
+    gap: 10px 12px;
+  }
+  .opt { display: flex; flex-direction: column; gap: 4px; text-align: left; }
+  .opt label {
+    font-size: 0.64rem;
+    font-weight: 800;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .opt select {
+    appearance: none;
+    font-family: inherit;
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--text);
+    background-color: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 7px 26px 7px 11px;
+    min-width: 150px;
+    max-width: 230px;
+    cursor: pointer;
+    outline: none;
+    background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+      linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+    background-position: calc(100% - 14px) 52%, calc(100% - 9px) 52%;
+    background-size: 5px 5px, 5px 5px;
+    background-repeat: no-repeat;
+    transition: border-color 0.15s ease;
+  }
+  .opt select:hover, .opt select:focus { border-color: var(--c2); }
+  .opt select option { background: #111a33; color: #eef2ff; }
+  .buddy-shell[data-theme="light"] .opt select option { background: #ffffff; color: #14203c; }
+  .mode-btn {
+    appearance: none;
+    font-family: inherit;
+    font-size: 0.82rem;
+    font-weight: 650;
+    padding: 9px 15px;
+    border-radius: 999px;
+    cursor: pointer;
+    color: var(--text);
+    background: var(--panel);
+    border: 1px solid var(--border);
+    transition: transform 0.12s ease, box-shadow 0.2s ease, filter 0.2s ease;
+    white-space: nowrap;
+  }
+  .mode-btn:hover { filter: brightness(1.12); }
+  .mode-btn:active { transform: scale(0.97); }
+  .mode-btn.active {
+    color: #fff;
+    background: linear-gradient(135deg, var(--c1), var(--c2));
+    border-color: transparent;
+    box-shadow: 0 8px 22px var(--glow);
+  }
+  .mode-hint {
+    margin-top: 8px;
+    text-align: center;
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
+
   /* --------------------------------------------------------------- captions */
   .captions {
     margin-top: 14px;
@@ -291,6 +363,24 @@
     box-shadow: 0 8px 22px var(--glow);
   }
   .action-link:hover { filter: brightness(1.08); }
+  .sources { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
+  .source-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 100%;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: var(--muted);
+    background: var(--chip);
+    border: 1px solid var(--border);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .source-more { color: var(--muted); font-size: 0.74rem; padding: 4px 2px; }
 
   .error-banner {
     margin-top: 10px;
@@ -382,6 +472,20 @@
     </div>
   </header>
 
+  <section class="options" id="options" aria-label="Chat options">
+    <div class="opt">
+      <label for="providerSelect">Provider</label>
+      <select id="providerSelect" aria-label="AI provider"></select>
+    </div>
+    <div class="opt">
+      <label for="modelSelect">Model</label>
+      <select id="modelSelect" aria-label="Model"></select>
+    </div>
+    <button class="mode-btn" id="docModeBtn" type="button" aria-pressed="false"
+      title="When on, Buddy answers your questions from your uploaded documents">📄 Document chat</button>
+  </section>
+  <div class="mode-hint hidden" id="modeHint">Document chat is on — questions are answered from your uploaded documents.</div>
+
   <main class="stage">
     <div class="orb-wrap" aria-hidden="true">
       <div class="ring r1"></div>
@@ -411,6 +515,7 @@
       <div class="caption-body">
         <div class="caption-text" id="buddyText"></div>
         <div class="caption-meta hidden" id="buddyMeta"></div>
+        <div class="sources hidden" id="sources"></div>
         <a class="action-link hidden" id="actionLink" target="_blank" rel="noopener noreferrer"></a>
       </div>
     </div>
@@ -475,6 +580,11 @@
   const aiChip = $("aiChip");
   const stateChip = $("stateChip");
   const brandName = $("brandName");
+  const providerSelect = $("providerSelect");
+  const modelSelect = $("modelSelect");
+  const docModeBtn = $("docModeBtn");
+  const modeHint = $("modeHint");
+  const sourcesBox = $("sources");
 
   const STATE = {
     idle: {
@@ -521,6 +631,12 @@
   let seq = Date.now();
   let lastReplyId = 0;
   let initialized = false;
+  let settingsSeq = Date.now();
+  let providers = [];
+  let selectedProvider = "";
+  let selectedModel = "";
+  let docMode = false;
+  let optionsSignature = "";
 
   let stream = null;
   let audioCtx = null;
@@ -573,8 +689,119 @@
     buddyText.textContent = "";
     buddyMeta.classList.add("hidden");
     actionLink.classList.add("hidden");
+    renderSources([]);
     resize();
   }
+
+  function renderSources(citations) {
+    sourcesBox.textContent = "";
+    const list = Array.isArray(citations) ? citations.filter(Boolean) : [];
+    if (!list.length) {
+      sourcesBox.classList.add("hidden");
+      return;
+    }
+    const shown = list.slice(0, 4);
+    shown.forEach(function (cite) {
+      const chip = document.createElement("span");
+      chip.className = "source-chip";
+      let label = "📄 " + (cite.filename || "Document");
+      if (cite.page_number) label += " · p." + cite.page_number;
+      else if (cite.section) label += " · " + String(cite.section).slice(0, 40);
+      chip.textContent = label;
+      if (cite.excerpt) chip.title = cite.excerpt;
+      sourcesBox.appendChild(chip);
+    });
+    if (list.length > shown.length) {
+      const more = document.createElement("span");
+      more.className = "source-more";
+      more.textContent = "+" + (list.length - shown.length) + " more";
+      sourcesBox.appendChild(more);
+    }
+    sourcesBox.classList.remove("hidden");
+  }
+
+  // ------------------------------------------------------------ chat options
+  function currentModels() {
+    const match = providers.find(function (item) { return item.id === selectedProvider; });
+    return (match && Array.isArray(match.models)) ? match.models : [];
+  }
+
+  function populateModels(preferred) {
+    const models = currentModels();
+    modelSelect.textContent = "";
+    models.forEach(function (name) {
+      const opt = document.createElement("option");
+      opt.value = name;
+      opt.textContent = name;
+      modelSelect.appendChild(opt);
+    });
+    if (models.indexOf(preferred) >= 0) selectedModel = preferred;
+    else selectedModel = models[0] || "";
+    modelSelect.value = selectedModel;
+    modelSelect.disabled = models.length === 0;
+  }
+
+  function updateModeUi() {
+    docModeBtn.classList.toggle("active", docMode);
+    docModeBtn.setAttribute("aria-pressed", docMode ? "true" : "false");
+    docModeBtn.textContent = docMode ? "📄 Document chat · On" : "📄 Document chat";
+    modeHint.classList.toggle("hidden", !docMode);
+    resize();
+  }
+
+  function renderOptions(args) {
+    providers = Array.isArray(args.providers) ? args.providers : [];
+    if (!providers.length) {
+      providers = [{ id: "local", label: "Local retrieval", models: ["semantic-retrieval"] }];
+    }
+    selectedProvider = args.provider || providers[0].id;
+    if (!providers.some(function (item) { return item.id === selectedProvider; })) {
+      selectedProvider = providers[0].id;
+    }
+    const signature = JSON.stringify(providers.map(function (item) {
+      return [item.id, item.label, item.models];
+    }));
+    if (signature !== optionsSignature) {
+      optionsSignature = signature;
+      providerSelect.textContent = "";
+      providers.forEach(function (item) {
+        const opt = document.createElement("option");
+        opt.value = item.id;
+        opt.textContent = item.label || item.id;
+        providerSelect.appendChild(opt);
+      });
+    }
+    providerSelect.value = selectedProvider;
+    populateModels(args.model || "");
+    docMode = !!args.doc_mode;
+    updateModeUi();
+  }
+
+  function sendSettings() {
+    settingsSeq = Math.max(settingsSeq + 1, Date.now());
+    sendValue({
+      kind: "settings",
+      seq: settingsSeq,
+      provider: selectedProvider,
+      model: selectedModel,
+      doc_mode: docMode,
+    });
+  }
+
+  providerSelect.addEventListener("change", function () {
+    selectedProvider = providerSelect.value;
+    populateModels("");
+    sendSettings();
+  });
+  modelSelect.addEventListener("change", function () {
+    selectedModel = modelSelect.value;
+    sendSettings();
+  });
+  docModeBtn.addEventListener("click", function () {
+    docMode = !docMode;
+    updateModeUi();
+    sendSettings();
+  });
 
   function showReplay(url) {
     pendingAudioUrl = url;
@@ -637,6 +864,7 @@
     }
     buddyCaption.classList.remove("ignored");
     actionLink.classList.add("hidden");
+    renderSources([]);
 
     if (reply.intent === "ignored") {
       buddyCaption.classList.add("ignored");
@@ -653,6 +881,7 @@
         buddyMeta.classList.add("hidden");
       }
       buddyCaption.classList.remove("hidden");
+      renderSources(reply.citations || []);
       const action = reply.action;
       if (action && action.url) {
         actionLink.textContent = "↗ " + (action.label || "Open link");
@@ -1007,6 +1236,7 @@
       : "Free-form questions are answered by your configured AI provider.";
     renderWakeWords(args.wake_words);
     renderRecent(args.history || []);
+    renderOptions(args);
 
     const reply = args.reply;
     if (!initialized) {
@@ -1027,7 +1257,7 @@
     resize();
   });
 
-  // Test/diagnostic hook: feed an utterance exactly like the microphone path.
+  // Test/diagnostic hooks: feed an utterance / options like the microphone path.
   window.__buddyTestUtterance = function (b64, mime) {
     if (!b64) return false;
     if (!started) {
@@ -1036,6 +1266,22 @@
     }
     sendUtterance(b64, mime || "audio/wav");
     return true;
+  };
+  window.__buddyTestSetOptions = function (provider, model, mode) {
+    if (provider && providers.some(function (item) { return item.id === provider; })) {
+      selectedProvider = provider;
+      providerSelect.value = provider;
+      populateModels(model || "");
+    } else if (model && currentModels().indexOf(model) >= 0) {
+      selectedModel = model;
+      modelSelect.value = model;
+    }
+    if (typeof mode === "boolean") {
+      docMode = mode;
+      updateModeUi();
+    }
+    sendSettings();
+    return { provider: selectedProvider, model: selectedModel, doc_mode: docMode };
   };
 
   // -------------------------------------------------------------------- boot

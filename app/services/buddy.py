@@ -49,6 +49,7 @@ SKILLS = [
     "Wikipedia lookup",
     "Calculator",
     "Open websites and web search",
+    "Document chat (answers from uploaded documents)",
     "Jokes",
     "Greetings, identity and help",
     "AI conversation (when AI mode is enabled)",
@@ -645,6 +646,8 @@ HELP_REPLY = (
     "- **Calculator** — “calculate 12 * (7 + 3)”, “15% of 200”\n"
     "- **Open websites** — “open YouTube”, “open github.com”, “open calculator”\n"
     "- **Web search** — “search for today's weather”\n"
+    "- **Document chat** — “according to my documents, what is the refund policy?”, "
+    "“ask my documents for the project deadline”, or switch Document chat on\n"
     "- **Fun** — “tell me a joke”\n\n"
     "Say **“Hey Buddy”** to wake me and **“go to sleep”** to dismiss me. "
     "While I'm awake you can skip the wake word."
@@ -799,6 +802,49 @@ def _handle_smalltalk(norm: str) -> dict | None:
     return None
 
 
+_DOC_TARGET = (
+    r"(?:(?:my|the|our|your|uploaded|provided|selected|these|those)\s+)?"
+    r"(?:documents?|pdfs?|files?)"
+)
+_DOC_INTENT_RES = (
+    # "ask my documents ...", "search the document for ...", "look in my files"
+    re.compile(
+        r"\b(?:ask|search|check|look\s+(?:in|at|through)|find\s+(?:in|from)|"
+        r"read|scan|extract|pull|get)\b.*\b" + _DOC_TARGET + r"\b",
+        re.IGNORECASE,
+    ),
+    # "according to my documents ...", "from the document ...", "in my file ..."
+    re.compile(
+        r"\b(?:according\s+to|based\s+on|from|in|inside|within)\b.*\b"
+        + _DOC_TARGET
+        + r"\b",
+        re.IGNORECASE,
+    ),
+    # "what does the document say about ...", "my document mentions ..."
+    re.compile(
+        r"\b"
+        + _DOC_TARGET
+        + r"\b\s*(?:says?|states?|mentions?|contains?|shows?|covers?|about|regarding)\b",
+        re.IGNORECASE,
+    ),
+    # "summarize my document", "explain the uploaded pdf"
+    re.compile(
+        r"\b(?:summari[sz]e|explain|describe|outline)\b.*\b" + _DOC_TARGET + r"\b",
+        re.IGNORECASE,
+    ),
+    # "document: what is the refund policy?"
+    re.compile(r"^\s*(?:documents?|doc)\s*(?:chat)?\s*[:,]\s*\S", re.IGNORECASE),
+)
+
+
+def is_document_query(text: str) -> bool:
+    """True when an utterance clearly asks about the user's documents."""
+    cleaned = " ".join((text or "").split())
+    if not cleaned:
+        return False
+    return any(pattern.search(cleaned) for pattern in _DOC_INTENT_RES)
+
+
 # --------------------------------------------------------------------------
 # AI fallback
 # --------------------------------------------------------------------------
@@ -834,22 +880,46 @@ def _content_to_text(content: object) -> str:
     return str(content)
 
 
-def _llm_reply(text: str) -> dict | None:
+def _llm_reply(
+    text: str,
+    provider: str | None = None,
+    model_name: str | None = None,
+) -> dict | None:
+    """Answer a free-form question with the selected provider/model.
+
+    When no explicit selection is supplied (or it is unusable) the configured
+    providers are tried in the usual default-first order so a dead key never
+    breaks Buddy.
+    """
     payload = providers_payload()
+    by_id = {item["id"]: item for item in payload["providers"]}
     default = payload.get("default_provider")
     candidates: list[tuple[str, str]] = []
+
+    if provider and provider != SKILL_PROVIDER and provider != LOCAL_PROVIDER:
+        selected = by_id.get(provider)
+        if selected and selected.get("configured"):
+            models = list(selected.get("models") or [])
+            chosen = model_name or (models[0] if models else None)
+            if chosen and (not models or chosen in models):
+                candidates.append((provider, chosen))
+
+    fallback: list[tuple[str, str]] = []
     for item in payload["providers"]:
-        provider = item["id"]
-        if provider == LOCAL_PROVIDER or not item.get("configured"):
+        item_id = item["id"]
+        if item_id == LOCAL_PROVIDER or not item.get("configured"):
             continue
         models = item.get("models") or []
-        if models:
-            candidates.append((provider, models[0]))
-    candidates.sort(key=lambda pair: 0 if pair[0] == default else 1)
+        if models and (item_id, models[0]) not in fallback:
+            fallback.append((item_id, models[0]))
+    fallback.sort(key=lambda pair: 0 if pair[0] == default else 1)
+    for pair in fallback:
+        if pair not in candidates:
+            candidates.append(pair)
 
-    for provider, model_name in candidates:
+    for candidate_provider, candidate_model in candidates:
         try:
-            llm = create_chat_model(provider, model_name)
+            llm = create_chat_model(candidate_provider, candidate_model)
             result = llm.invoke(
                 [
                     SystemMessage(content=BUDDY_SYSTEM_PROMPT),
@@ -858,11 +928,17 @@ def _llm_reply(text: str) -> dict | None:
             )
             reply = _content_to_text(getattr(result, "content", result)).strip()
             if reply:
-                return {"reply": reply, "provider": provider, "model": model_name}
+                return {
+                    "reply": reply,
+                    "provider": candidate_provider,
+                    "model": candidate_model,
+                }
         except Exception:
             # A dead key or transient provider failure should never break the
             # assistant: log it and let the next provider (or built-ins) answer.
-            logger.warning("Buddy LLM fallback failed via %s", provider, exc_info=True)
+            logger.warning(
+                "Buddy LLM fallback failed via %s", candidate_provider, exc_info=True
+            )
     return None
 
 
@@ -893,15 +969,21 @@ def _dispatch_skill(command: str, norm: str) -> dict | None:
     return None
 
 
-def respond(text: str, awake: bool = False, can_use_ai: bool = False) -> dict:
-    """Process one utterance for Buddy.
+def builtin_skill(command: str) -> dict | None:
+    """Return the deterministic built-in skill result for a command, if any."""
+    raw = " ".join((command or "").split())
+    if not raw:
+        return None
+    return _dispatch_skill(raw, normalize(raw))
 
-    When ``awake`` is False only utterances containing the wake word (for
-    example "Hey Buddy, what time is it?") are processed; everything else is
-    ignored and returns an empty reply with ``intent="ignored"``. The returned
-    ``awake`` flag is the state the caller should keep for the next message.
+
+def prepare_turn(text: str, awake: bool = False) -> dict:
+    """Apply wake/sleep handling and return the turn outcome.
+
+    ``kind`` is one of ``ignored`` (asleep and no wake word), ``wake``
+    (greeting only), ``sleep`` (dismiss phrase) or ``command`` (an actionable
+    request with the wake word already stripped).
     """
-    started = time.perf_counter()
     raw = " ".join((text or "").split())
     if not raw:
         raise BuddyError("No message was provided")
@@ -913,7 +995,13 @@ def respond(text: str, awake: bool = False, can_use_ai: bool = False) -> dict:
     if not was_awake:
         wake = _WAKE_ANY_RE.search(command)
         if wake is None:
-            return _result("", "ignored", activated=False, awake=False, started=started)
+            return {
+                "kind": "ignored",
+                "command": "",
+                "activated": False,
+                "awake": False,
+                "was_awake": False,
+            }
         activated = True
         command = command[wake.end() :].strip(" \t,.!?:;-")
     else:
@@ -923,7 +1011,57 @@ def respond(text: str, awake: bool = False, can_use_ai: bool = False) -> dict:
             command = command[wake.end() :].strip(" \t,.!?:;-")
 
     if not command:
-        if was_awake:
+        return {
+            "kind": "wake",
+            "command": "",
+            "activated": activated,
+            "awake": True,
+            "was_awake": was_awake,
+        }
+
+    norm = normalize(command)
+    if norm in _SLEEP_PHRASES or _SLEEP_RE.fullmatch(norm):
+        return {
+            "kind": "sleep",
+            "command": command,
+            "activated": activated,
+            "awake": False,
+            "was_awake": was_awake,
+        }
+
+    return {
+        "kind": "command",
+        "command": command,
+        "activated": activated,
+        "awake": True,
+        "was_awake": was_awake,
+    }
+
+
+def respond(
+    text: str,
+    awake: bool = False,
+    can_use_ai: bool = False,
+    provider: str | None = None,
+    model_name: str | None = None,
+) -> dict:
+    """Process one utterance for Buddy.
+
+    When ``awake`` is False only utterances containing the wake word (for
+    example "Hey Buddy, what time is it?") are processed; everything else is
+    ignored and returns an empty reply with ``intent="ignored"``. The returned
+    ``awake`` flag is the state the caller should keep for the next message.
+    """
+    started = time.perf_counter()
+    turn = prepare_turn(text, awake)
+    kind = turn["kind"]
+    activated = turn["activated"]
+
+    if kind == "ignored":
+        return _result("", "ignored", activated=False, awake=False, started=started)
+
+    if kind == "wake":
+        if turn["was_awake"]:
             reply = f"I'm right here! {_greeting()} — what can I do for you?"
         else:
             reply = (
@@ -932,8 +1070,7 @@ def respond(text: str, awake: bool = False, can_use_ai: bool = False) -> dict:
             )
         return _result(reply, "wake", activated=activated, awake=True, started=started)
 
-    norm = normalize(command)
-    if norm in _SLEEP_PHRASES or _SLEEP_RE.fullmatch(norm):
+    if kind == "sleep":
         return _result(
             "Alright, going to sleep. Say “Hey Buddy” when you need me.",
             "sleep",
@@ -943,7 +1080,8 @@ def respond(text: str, awake: bool = False, can_use_ai: bool = False) -> dict:
             started=started,
         )
 
-    skill = _dispatch_skill(command, norm)
+    command = turn["command"]
+    skill = builtin_skill(command)
     if skill is not None:
         return _result(
             skill["reply"],
@@ -957,7 +1095,10 @@ def respond(text: str, awake: bool = False, can_use_ai: bool = False) -> dict:
         )
 
     if can_use_ai:
-        llm = _llm_reply(command)
+        if provider or model_name:
+            llm = _llm_reply(command, provider=provider, model_name=model_name)
+        else:
+            llm = _llm_reply(command)
         if llm is not None:
             return _result(
                 llm["reply"],

@@ -294,6 +294,34 @@ class ApiClient:
             raise ValueError(self.detail(response))
         return response.json()
 
+    def buddy_chat(
+        self,
+        message: str,
+        awake: bool = False,
+        provider: str | None = None,
+        model_name: str | None = None,
+        document_mode: bool = False,
+        document_ids: list[int] | None = None,
+        owner_ids: list[int] | None = None,
+    ) -> dict:
+        body: dict[str, Any] = {
+            "message": message,
+            "awake": awake,
+            "document_mode": bool(document_mode),
+        }
+        if provider:
+            body["provider"] = provider
+        if model_name:
+            body["model_name"] = model_name
+        if document_ids:
+            body["document_ids"] = document_ids
+        if owner_ids:
+            body["owner_ids"] = owner_ids
+        response = self.post("/buddy/chat", json=body)
+        if not response.ok:
+            raise ValueError(self.detail(response))
+        return response.json()
+
     def history(self, page: int, page_size: int, filters: dict) -> dict:
         return self.get(
             "/history",
@@ -589,6 +617,10 @@ def init_state() -> None:
         "buddy_awake": False,
         "buddy_last_reply": None,
         "buddy_event_seq": None,
+        "buddy_settings_seq": None,
+        "buddy_provider_id": None,
+        "buddy_model_name": None,
+        "buddy_doc_mode": False,
     }
     for key, value in defaults.items():
         st.session_state.setdefault(key, value)
@@ -603,6 +635,10 @@ def sign_out() -> None:
     st.session_state.buddy_awake = False
     st.session_state.buddy_last_reply = None
     st.session_state.buddy_event_seq = None
+    st.session_state.buddy_settings_seq = None
+    st.session_state.buddy_provider_id = None
+    st.session_state.buddy_model_name = None
+    st.session_state.buddy_doc_mode = False
     st.session_state.auth_tokens = "clear"
     st.rerun()
 
@@ -614,6 +650,10 @@ def force_login(message: str) -> None:
     st.session_state.buddy_awake = False
     st.session_state.buddy_last_reply = None
     st.session_state.buddy_event_seq = None
+    st.session_state.buddy_settings_seq = None
+    st.session_state.buddy_provider_id = None
+    st.session_state.buddy_model_name = None
+    st.session_state.buddy_doc_mode = False
     st.session_state.auth_tokens = "clear"
     if message:
         st.warning(message)
@@ -1161,6 +1201,7 @@ def _buddy_error_reply(seq: int, message: str) -> dict[str, Any]:
         "audio_error": None,
         "intent": "error",
         "action": None,
+        "citations": [],
         "meta": "",
         "error": message,
     }
@@ -1169,8 +1210,10 @@ def _buddy_error_reply(seq: int, message: str) -> dict[str, Any]:
 def _buddy_voice_turn(client: ApiClient, event: dict[str, Any]) -> None:
     """Run one recorded utterance through STT → Buddy → TTS.
 
-    The result is stored in ``session_state.buddy_last_reply``; the voice
-    widget receives it as a render argument and speaks it automatically.
+    The Buddy chat API handles wake/sleep state, built-in skills, document
+    chat and AI chat with the provider/model chosen in the widget. The result
+    is stored in ``session_state.buddy_last_reply``; the voice widget receives
+    it as a render argument and speaks it automatically.
     """
     try:
         seq = int(event.get("seq") or 0)
@@ -1212,8 +1255,12 @@ def _buddy_voice_turn(client: ApiClient, event: dict[str, Any]) -> None:
         return
 
     try:
-        result = client.buddy_message(
-            transcript, awake=bool(st.session_state.get("buddy_awake"))
+        result = client.buddy_chat(
+            transcript,
+            awake=bool(st.session_state.get("buddy_awake")),
+            provider=st.session_state.get("buddy_provider_id"),
+            model_name=st.session_state.get("buddy_model_name"),
+            document_mode=bool(st.session_state.get("buddy_doc_mode")),
         )
     except ValueError as exc:
         st.session_state.buddy_last_reply = _buddy_error_reply(seq, str(exc))
@@ -1234,14 +1281,20 @@ def _buddy_voice_turn(client: ApiClient, event: dict[str, Any]) -> None:
             "audio_error": None,
             "intent": "ignored",
             "action": None,
+            "citations": [],
             "meta": "asleep · wake word needed",
             "error": None,
         }
         return
 
+    citations = list(result.get("citations") or [])
     provider_label = BUDDY_PROVIDER_LABELS.get(result["provider"], result["provider"])
     meta = f"{provider_label} · {result['model']} · {result['seconds']:.2f}s"
-    if result["intent"] == "wake":
+    if result["intent"] == "document":
+        count = len(citations)
+        source_label = f"{count} source" + ("" if count == 1 else "s")
+        meta = f"📄 {source_label} · {meta}"
+    elif result["intent"] == "wake":
         meta = f"woken up · {meta}"
     elif result["intent"] == "sleep":
         meta = f"went to sleep · {meta}"
@@ -1254,6 +1307,7 @@ def _buddy_voice_turn(client: ApiClient, event: dict[str, Any]) -> None:
         "audio_error": None,
         "intent": result["intent"],
         "action": result.get("action"),
+        "citations": citations,
         "meta": meta,
         "error": None,
     }
@@ -1283,8 +1337,39 @@ def buddy_page() -> None:
 
     st.subheader("Buddy- AI Assistant")
 
+    providers = [
+        {
+            "id": item["id"],
+            "label": item.get("label", item["id"]),
+            "models": list(item.get("models") or []),
+        }
+        for item in (info.get("providers") or [])
+        if item.get("models")
+    ]
+    if not providers:
+        providers = [
+            {
+                "id": "local",
+                "label": "Local retrieval (no LLM)",
+                "models": ["semantic-retrieval"],
+            }
+        ]
+    provider_ids = [item["id"] for item in providers]
+    provider = st.session_state.get("buddy_provider_id")
+    if provider not in provider_ids:
+        default = info.get("default_provider")
+        provider = default if default in provider_ids else provider_ids[0]
+        st.session_state.buddy_provider_id = provider
+    current = next(item for item in providers if item["id"] == provider)
+    models = current["models"]
+    if st.session_state.get("buddy_model_name") not in models:
+        st.session_state.buddy_model_name = models[0]
+    model_name = st.session_state.buddy_model_name
+    doc_mode = bool(st.session_state.get("buddy_doc_mode"))
+
     # A single voice widget owns the microphone, wake-word listening,
-    # captions and spoken replies — there is deliberately no text input.
+    # provider/model + Document chat options, captions and spoken replies —
+    # there is deliberately no text input.
     event = _buddy_voice_component(
         key="buddy_voice",
         name=info.get("name", "Buddy"),
@@ -1294,10 +1379,33 @@ def buddy_page() -> None:
         wake_words=info.get("wake_words", []),
         reply=st.session_state.get("buddy_last_reply"),
         history=st.session_state.get("buddy_messages", []),
+        providers=providers,
+        provider=provider,
+        model=model_name,
+        doc_mode=doc_mode,
         default=None,
     )
 
-    if isinstance(event, dict) and event.get("kind") == "utterance":
+    if not isinstance(event, dict):
+        return
+    kind = event.get("kind")
+    if kind == "settings":
+        seq = event.get("seq")
+        if seq != st.session_state.get("buddy_settings_seq"):
+            st.session_state.buddy_settings_seq = seq
+            new_provider = event.get("provider")
+            if new_provider in provider_ids:
+                st.session_state.buddy_provider_id = new_provider
+                new_models = next(
+                    item["models"] for item in providers if item["id"] == new_provider
+                )
+                new_model = event.get("model")
+                st.session_state.buddy_model_name = (
+                    new_model if new_model in new_models else new_models[0]
+                )
+            st.session_state.buddy_doc_mode = bool(event.get("doc_mode"))
+            st.rerun()
+    elif kind == "utterance":
         seq = event.get("seq")
         if seq != st.session_state.get("buddy_event_seq"):
             st.session_state.buddy_event_seq = seq
