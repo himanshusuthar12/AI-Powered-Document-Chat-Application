@@ -9,6 +9,16 @@ with role-based access control, an admin console, a hybrid speech engine
 (Whisper STT + OpenAI/ElevenLabs/Piper TTS), a wake-word **Buddy** voice
 assistant, and a polished Streamlit client with persisted sessions.
 
+
+## Product demo
+
+<div align="center">
+  <video src="./assets/demo.mp4" controls muted autoplay loop playsinline width="100%">
+    Your browser does not support HTML5 video.
+    <a href="./assets/demo.mp4">Open the demo video</a>.
+  </video>
+</div>
+
 ---
 
 ## Table of contents
