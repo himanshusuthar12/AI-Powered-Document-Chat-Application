@@ -1,16 +1,17 @@
-"""Qdrant-backed vector search over document chunks with role-based access.
+"""Local FAISS vector search over document chunks with role-based access.
 
-All users share one collection. Every point payload carries the owning user
-(``owner_id``), the document it belongs to, and the chunk metadata, so access
-control is enforced at query time through Qdrant filters:
+All users share a single FAISS index persisted on disk under
+``<vector_dir>/faiss`` (``index.faiss`` + ``index.pkl``). Every chunk keeps the
+owning user (``owner_id``), the document it belongs to, and its metadata in the
+document store, so access control is enforced at query time with a metadata
+predicate:
 
-- regular users may only ever match their own points;
+- regular users may only ever match their own chunks;
 - administrators may search everyone (no owner filter), or narrow the search
   to a set of owner ids and/or specific documents they are allowed to see.
 
-When ``QDRANT_URL`` is configured the collection lives on a Qdrant server;
-otherwise an embedded, file-persisted local instance under ``vector_data/`` is
-used so the stack runs without extra infrastructure.
+FAISS is an in-process library, so no server or API key is required. The index
+is rebuilt from the database automatically when it is missing or empty.
 """
 
 from __future__ import annotations
@@ -25,19 +26,10 @@ from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
-_store_lock = threading.Lock()
+_store_lock = threading.RLock()
 _store = None
 _embeddings = None
 _embeddings_lock = threading.Lock()
-
-METADATA_FIELDS = (
-    "owner_id",
-    "document_id",
-    "chunk_index",
-    "filename",
-    "page_number",
-    "section",
-)
 
 
 class VectorStoreError(RuntimeError):
@@ -62,56 +54,33 @@ def embeddings():
     return _embeddings
 
 
-def _local_path() -> Path:
-    path = Path(settings.qdrant_local_path or (settings.vector_dir + "/qdrant"))
-    path = path.resolve()
+def _index_path() -> Path:
+    path = Path(settings.faiss_index_path)
     path.mkdir(parents=True, exist_ok=True)
     return path
 
 
-def client():
-    from qdrant_client import QdrantClient
-
-    if settings.qdrant_url:
-        return QdrantClient(
-            url=settings.qdrant_url,
-            api_key=settings.qdrant_api_key or None,
-            timeout=settings.llm_timeout_seconds,
-        )
-    return QdrantClient(path=str(_local_path()))
+def _index_files_exist() -> bool:
+    path = _index_path()
+    return (path / "index.faiss").exists() and (path / "index.pkl").exists()
 
 
-def ensure_collection() -> None:
-    """Create the collection (with payload indexes) if it does not exist yet.
+def _new_store():
+    """Create an empty cosine-similarity index (normalized inner product)."""
+    import faiss
+    from langchain_community.docstore.in_memory import InMemoryDocstore
+    from langchain_community.vectorstores import FAISS
+    from langchain_community.vectorstores.utils import DistanceStrategy
 
-    The vector size is probed from the embedding model at runtime, so the
-    collection adapts automatically when EMBEDDING_MODEL changes. Payload
-    indexes on ``owner_id``/``document_id`` keep role-scoped filtered searches
-    fast on a real Qdrant server.
-    """
-    from qdrant_client import models
-
-    qdrant = client()
-    name = settings.qdrant_collection
-    if not qdrant.collection_exists(name):
-        probe = embeddings().embed_query("dimension probe")
-        qdrant.create_collection(
-            collection_name=name,
-            vectors_config=models.VectorParams(
-                size=len(probe),
-                distance=models.Distance.COSINE,
-            ),
-        )
-        logger.info("Created Qdrant collection '%s' (%d dims)", name, len(probe))
-    payload_schema = qdrant.get_collection(name).payload_schema or {}
-    for field in ("owner_id", "document_id"):
-        payload_field = f"metadata.{field}"
-        if payload_field not in payload_schema:
-            qdrant.create_payload_index(
-                collection_name=name,
-                field_name=payload_field,
-                field_schema=models.PayloadSchemaType.INTEGER,
-            )
+    probe = embeddings().embed_query("dimension probe")
+    index = faiss.IndexFlatIP(len(probe))
+    return FAISS(
+        embedding_function=embeddings(),
+        index=index,
+        docstore=InMemoryDocstore(),
+        index_to_docstore_id={},
+        distance_strategy=DistanceStrategy.MAX_INNER_PRODUCT,
+    )
 
 
 def _vector_store():
@@ -119,45 +88,48 @@ def _vector_store():
     if _store is None:
         with _store_lock:
             if _store is None:
-                from langchain_qdrant import QdrantVectorStore
+                from langchain_community.vectorstores import FAISS
+                from langchain_community.vectorstores.utils import DistanceStrategy
 
-                ensure_collection()
-                _store = QdrantVectorStore(
-                    client=client(),
-                    collection_name=settings.qdrant_collection,
-                    embedding=embeddings(),
-                )
-                logger.info(
-                    "Qdrant vector store ready (%s collection '%s')",
-                    settings.qdrant_url or "embedded local mode",
-                    settings.qdrant_collection,
-                )
+                if _index_files_exist():
+                    _store = FAISS.load_local(
+                        str(_index_path()),
+                        embeddings(),
+                        allow_dangerous_deserialization=True,
+                    )
+                    _store.distance_strategy = DistanceStrategy.MAX_INNER_PRODUCT
+                    logger.info(
+                        "FAISS vector store loaded from %s (%d vectors)",
+                        _index_path(),
+                        int(_store.index.ntotal),
+                    )
+                else:
+                    _store = _new_store()
+                    logger.info("Created a new local FAISS index at %s", _index_path())
     return _store
 
 
-def reset_client_cache() -> None:
-    """Drop cached clients (used after settings changes in tests)."""
-    global _store, _embeddings
-    with _store_lock:
-        _store = None
-    with _embeddings_lock:
-        _embeddings = None
+def _persist(store) -> None:
+    store.save_local(str(_index_path()))
 
 
-def collection_exists() -> bool:
+def index_point_count() -> int:
     try:
-        return _vector_store().client.collection_exists(settings.qdrant_collection)
-    except Exception as exc:
-        logger.exception("Qdrant collection check failed")
-        raise VectorStoreError("The vector database is not reachable") from exc
-
-
-def collection_point_count() -> int:
-    try:
-        info = _vector_store().client.get_collection(settings.qdrant_collection)
-        return int(info.points_count or 0)
+        return int(_vector_store().index.ntotal)
     except Exception:
         return 0
+
+
+def _document_doc_ids(store, document_id: int) -> list[str]:
+    target = str(int(document_id))
+    docstore = getattr(store, "docstore", None)
+    documents = getattr(docstore, "_dict", {}) or {}
+    return [
+        doc_id
+        for doc_id, document in documents.items()
+        if isinstance(document, LangChainDocument)
+        and str(document.metadata.get("document_id")) == target
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -176,43 +148,32 @@ def replace_document_points(
         metadata["owner_id"] = int(owner_id)
         metadata["document_id"] = int(document_id)
         document.metadata = metadata
-    store = _vector_store()
     try:
-        _delete_document_points(document_id)
-        store.add_documents(documents)
+        with _store_lock:
+            store = _vector_store()
+            existing = _document_doc_ids(store, document_id)
+            if existing:
+                store.delete(existing)
+            store.add_documents(documents)
+            _persist(store)
     except Exception as exc:
-        logger.exception("Qdrant write failed", extra={"document_id": document_id})
+        logger.exception("FAISS write failed", extra={"document_id": document_id})
         raise VectorStoreError("The vector database could not be updated") from exc
-
-
-def _delete_document_points(document_id: int) -> None:
-    from qdrant_client import models
-
-    _vector_store().client.delete(
-        collection_name=settings.qdrant_collection,
-        points_selector=models.FilterSelector(
-            filter=models.Filter(
-                must=[
-                    models.FieldCondition(
-                        key="metadata.document_id",
-                        match=models.MatchValue(value=int(document_id)),
-                    )
-                ]
-            )
-        ),
-    )
 
 
 def delete_document_points(document_id: int) -> None:
     """Remove every indexed chunk of a document (called on document delete)."""
+    if not _index_files_exist():
+        return
     try:
-        if not collection_exists():
-            return
-        _delete_document_points(document_id)
-    except VectorStoreError:
-        raise
+        with _store_lock:
+            store = _vector_store()
+            existing = _document_doc_ids(store, document_id)
+            if existing:
+                store.delete(existing)
+                _persist(store)
     except Exception as exc:
-        logger.exception("Qdrant delete failed", extra={"document_id": document_id})
+        logger.exception("FAISS delete failed", extra={"document_id": document_id})
         raise VectorStoreError("The vector database could not be updated") from exc
 
 
@@ -221,41 +182,34 @@ def delete_document_points(document_id: int) -> None:
 # ---------------------------------------------------------------------------
 
 
-def _access_filter(
+def _access_predicate(
     is_admin: bool,
     user_id: int,
-    document_ids: list[int] | None,
-    owner_ids: list[int] | None,
+    document_ids: set[int],
+    owner_ids: set[int],
 ):
-    from qdrant_client import models
+    """Build a metadata predicate matching the previous server-side filters."""
 
-    must: list = []
-    if is_admin:
-        if owner_ids:
-            must.append(
-                models.FieldCondition(
-                    key="metadata.owner_id",
-                    match=models.MatchAny(any=[int(value) for value in owner_ids]),
-                )
-            )
-        # no owner filter -> administrators search every user's documents
-    else:
-        must.append(
-            models.FieldCondition(
-                key="metadata.owner_id",
-                match=models.MatchValue(value=int(user_id)),
-            )
-        )
-    if document_ids:
-        must.append(
-            models.FieldCondition(
-                key="metadata.document_id",
-                match=models.MatchAny(any=[int(value) for value in document_ids]),
-            )
-        )
-    if not must:
-        return None
-    return models.Filter(must=must)
+    def allowed(metadata: dict) -> bool:
+        try:
+            document_id = int(metadata.get("document_id"))
+        except (TypeError, ValueError):
+            return False
+        if document_ids and document_id not in document_ids:
+            return False
+        if is_admin:
+            if not owner_ids:
+                return True
+            try:
+                return int(metadata.get("owner_id")) in owner_ids
+            except (TypeError, ValueError):
+                return False
+        try:
+            return int(metadata.get("owner_id")) == int(user_id)
+        except (TypeError, ValueError):
+            return False
+
+    return allowed
 
 
 def search(
@@ -271,26 +225,31 @@ def search(
     Regular users are always restricted to their own documents regardless of
     what ``owner_ids`` or ``document_ids`` they pass; administrators may widen
     the search to selected owners or to everyone.
+
+    Scores are cosine similarities (higher is more relevant).
     """
     is_admin = getattr(user, "role", None) == "admin"
     if not is_admin:
         owner_ids = [int(user.id)]
 
     requested = {int(value) for value in document_ids or []}
+    allowed_owners = {int(value) for value in owner_ids or []}
     search_limit = max(limit or settings.retrieval_k, 1)
-    if requested:
-        search_limit = max(search_limit * 6, 20)
-    elif is_admin and not owner_ids:
-        # cross-user search: fetch extra points so one owner cannot crowd out
-        # relevant passages from another user before re-ranking
-        search_limit = max(search_limit * 3, 15)
+    predicate = _access_predicate(is_admin, int(user.id), requested, allowed_owners)
 
-    qdrant_filter = _access_filter(is_admin, user.id, document_ids, owner_ids)
     try:
-        results = _vector_store().similarity_search_with_score(
-            question, k=search_limit, filter=qdrant_filter
-        )
+        with _store_lock:
+            store = _vector_store()
+            total = int(store.index.ntotal)
+            if total == 0:
+                return []
+            # Filtering happens after the vector search, so fetch a generous
+            # candidate pool before applying the role predicate.
+            fetch_k = min(total, max(search_limit * 10, 50))
+            results = store.similarity_search_with_score(
+                question, k=fetch_k, fetch_k=fetch_k, filter=predicate
+            )
     except Exception as exc:
-        logger.exception("Qdrant similarity search failed")
+        logger.exception("FAISS similarity search failed")
         raise VectorStoreError("The vector database could not be searched") from exc
-    return results[: (limit or settings.retrieval_k)]
+    return results[:search_limit]

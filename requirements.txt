@@ -12,12 +12,13 @@ slowapi>=0.1.9,<1
 cryptography>=43,<47
 pymysql>=1.1,<2
 
-langchain-community>=0.3,<2
-langchain-huggingface>=0.1,<2
-langchain-text-splitters>=0.3,<2
-langchain-openai>=0.2,<2
-langchain-anthropic>=0.2,<2
-langchain-google-genai>=2,<5
+langchain-core>=1.7.4,<2
+langchain-community>=0.4,<1
+langchain-huggingface>=1,<2
+langchain-text-splitters>=1,<2
+langchain-openai>=1,<2
+langchain-anthropic>=1,<2
+langchain-google-genai>=3,<4
 sentence-transformers>=3.0,<6
 faiss-cpu>=1.8,<2
 
@@ -27,8 +28,6 @@ openpyxl>=3.1,<4
 
 streamlit>=1.40,<2
 requests>=2.32,<3
-qdrant-client>=1.12,<2
-langchain-qdrant>=0.2,<1
 faster-whisper>=1.1,<2
 piper-tts>=1.2,<2
 av>=11,<14

@@ -607,6 +607,12 @@ THEME_CSS_TEMPLATE = """
     }
     .dca-profile-name { font-size: 0.8rem; font-weight: 600; color: {text}; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .dca-profile-role { font-size: 0.68rem; color: {muted}; }
+    .dca-credit {
+        margin: 14px 0 4px; padding-top: 12px;
+        border-top: 1px solid {border};
+        font-size: 0.68rem; color: {muted}; text-align: center;
+    }
+    .dca-credit strong { color: {text}; font-weight: 600; }
 
     /* ------------------------------------------------------------- typography */
     h1, h2, h3, h4 { color: {text} !important; font-weight: 650; letter-spacing: -0.02em; }
@@ -1282,6 +1288,10 @@ def login_page() -> None:
                 "Sign in", type="primary", use_container_width=True
             )
         st.caption(f"Connected to the API at {API_URL}")
+        st.markdown(
+            '<div class="dca-credit">Created by <strong>Himanshu Suthar</strong></div>',
+            unsafe_allow_html=True,
+        )
         if submitted:
             try:
                 user = client.login(email.strip(), password)
@@ -2479,6 +2489,10 @@ def sidebar(client: ApiClient) -> bool:
                 client.post("/auth/logout-all")
             finally:
                 sign_out()
+        st.markdown(
+            '<div class="dca-credit">Created by <strong>Himanshu Suthar</strong></div>',
+            unsafe_allow_html=True,
+        )
     return ready
 
 

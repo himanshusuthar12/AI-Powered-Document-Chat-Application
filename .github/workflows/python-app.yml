@@ -20,16 +20,30 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # GitHub-hosted runners have a small root disk. Removing preinstalled
+      # toolchains that this project does not use keeps plenty of headroom.
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo apt-get clean
+          df -h /
+
       - name: Set up Python 3.13
         uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-          cache: pip
 
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
+          # Install CPU-only PyTorch first: the default Linux wheel pulls
+          # multi-GB CUDA/NVIDIA packages that exhaust the runner's disk and
+          # are not needed for CPU embeddings in this project.
+          python -m pip install --no-cache-dir \
+            --index-url https://download.pytorch.org/whl/cpu torch
+          python -m pip install --no-cache-dir -r requirements.txt
+          python -m pip check
+          df -h /
 
       - name: Compile check
         run: python -m compileall -q app migrations
