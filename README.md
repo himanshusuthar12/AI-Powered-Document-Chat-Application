@@ -12,12 +12,10 @@ assistant, and a polished Streamlit client with persisted sessions.
 
 ## Product demo
 
-<div align="center">
-  <video src="./assets/demo.mp4" controls muted autoplay loop playsinline width="100%">
-    Your browser does not support HTML5 video.
-    <a href="./assets/demo.mp4">Open the demo video</a>.
-  </video>
-</div>
+![AI-Powered Document Chat Application demo](./assets/demo.mp4)
+
+> If the video preview does not appear in your browser, open the
+> [demo video directly](./assets/demo.mp4).
 
 ---
 
