@@ -40,15 +40,17 @@
     --ambient2: rgba(139, 92, 246, 0.12);
     --shadow: rgba(0, 0, 0, 0.45);
     position: relative;
+    display: flex;
+    flex-direction: column;
     width: 100%;
-    max-width: 1040px;
+    min-height: 560px;
     margin: 0 auto;
-    padding: 22px 26px 18px;
-    border-radius: 26px;
+    padding: 0;
+    border-radius: 20px;
     border: 1px solid var(--border);
     background-color: var(--bg2);
     background-image:
-      radial-gradient(760px 300px at 50% -12%, var(--ambient1), transparent 65%),
+      radial-gradient(760px 300px at 50% 0%, var(--ambient1), transparent 65%),
       radial-gradient(520px 260px at 88% 6%, var(--ambient2), transparent 62%),
       linear-gradient(var(--grid) 1px, transparent 1px),
       linear-gradient(90deg, var(--grid) 1px, transparent 1px),
@@ -88,12 +90,15 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: 18px;
     flex-wrap: wrap;
+    padding: 16px 20px;
+    border-bottom: 1px solid var(--border);
+    background: linear-gradient(110deg, rgba(30, 41, 59, 0.62), rgba(30, 41, 59, 0.12));
   }
   .brand { display: flex; align-items: center; gap: 12px; }
   .brand-logo {
-    width: 42px; height: 42px; border-radius: 13px;
+    width: 42px; height: 42px; border-radius: 13px; flex: 0 0 auto;
     display: grid; place-items: center;
     font-size: 1.2rem;
     background: linear-gradient(135deg, #6366F1, #8B5CF6 55%, #D946EF);
@@ -101,11 +106,12 @@
   }
   .brand-name { font-weight: 650; font-size: 1.04rem; letter-spacing: -0.015em; line-height: 1.15; color: var(--text); }
   .brand-sub { font-size: 0.74rem; color: var(--muted); }
-  .chips { display: flex; gap: 8px; flex-wrap: wrap; }
+  .top-tools { display: flex; align-items: center; justify-content: flex-end; gap: 12px; flex: 1 1 auto; }
+  .chips { display: flex; gap: 7px; flex-wrap: wrap; }
   .chip {
     display: inline-flex; align-items: center; gap: 6px;
-    font-size: 0.72rem; font-weight: 600;
-    padding: 5px 11px; border-radius: 999px;
+    font-size: 0.68rem; font-weight: 600;
+    padding: 6px 10px; border-radius: 999px;
     background: var(--chip); color: var(--muted);
     border: 1px solid var(--border);
     white-space: nowrap;
@@ -117,20 +123,43 @@
   }
   #aiChip { color: #6EE7B7; background: rgba(16, 185, 129, 0.10); border-color: rgba(16, 185, 129, 0.22); }
   .buddy-shell[data-theme="light"] #aiChip { color: #047857; background: rgba(16, 185, 129, 0.10); }
+  .buddy-shell[data-state="awake"] #stateChip,
+  .buddy-shell[data-state="hearing"] #stateChip { color: #67E8F9; border-color: rgba(34, 211, 238, 0.28); }
+  .buddy-shell[data-state="thinking"] #stateChip { color: #FCD34D; border-color: rgba(251, 191, 36, 0.28); }
+  .buddy-shell[data-state="speaking"] #stateChip { color: #D8B4FE; border-color: rgba(192, 132, 252, 0.3); }
 
   /* ------------------------------------------------------------------ stage */
   .stage {
     display: flex;
+    flex: 1 1 auto;
     flex-direction: column;
     align-items: center;
     text-align: center;
-    padding: 20px 0 6px;
+    justify-content: center;
+    min-height: 340px;
+    padding: 22px 20px 18px;
+    background:
+      radial-gradient(ellipse at 50% 35%, rgba(99, 102, 241, 0.11), transparent 52%),
+      linear-gradient(115deg, rgba(56, 189, 248, 0.025), transparent 36%, rgba(139, 92, 246, 0.04));
   }
   .orb-wrap {
     position: relative;
-    width: 190px; height: 190px;
+    width: 180px; height: 180px;
     display: grid; place-items: center;
-    margin-bottom: 8px;
+    margin-bottom: 10px;
+    isolation: isolate;
+  }
+  .orb-wrap::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    left: -150px;
+    right: -150px;
+    top: 50%;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, rgba(129, 140, 248, 0.10), rgba(56, 189, 248, 0.52), rgba(192, 132, 252, 0.48), transparent);
+    box-shadow: 0 0 22px rgba(129, 140, 248, 0.34);
+    transform: translateY(-50%);
   }
   .ring {
     position: absolute;
@@ -227,16 +256,16 @@
   @keyframes wave { 0%,100% { height: 7px; } 50% { height: 26px; } }
 
   .status-title {
-    font-size: 1.48rem;
+    font-size: clamp(1.35rem, 2.2vw, 1.62rem);
     font-weight: 650;
     letter-spacing: -0.02em;
-    margin-top: 6px;
+    margin-top: 0;
     color: var(--text);
   }
   .status-sub {
     margin-top: 6px;
-    max-width: 560px;
-    font-size: 0.9rem;
+    max-width: 600px;
+    font-size: 0.84rem;
     line-height: 1.5;
     color: var(--muted);
     min-height: 1.5em;
@@ -247,7 +276,7 @@
     align-items: center;
     justify-content: center;
     gap: 10px;
-    margin-top: 18px;
+    margin-top: 16px;
     flex-wrap: wrap;
   }
   .btn {
@@ -272,6 +301,11 @@
     box-shadow: 0 12px 30px rgba(99, 102, 241, 0.38);
   }
   .btn.primary:hover { filter: brightness(1.09); transform: translateY(-1px); }
+  .btn:focus-visible, .mode-btn:focus-visible, .opt select:focus-visible {
+    outline: 2px solid #A5B4FC;
+    outline-offset: 3px;
+  }
+  .btn:disabled { cursor: wait; opacity: 0.7; }
   .btn.ghost {
     color: var(--text);
     background: var(--chip);
@@ -282,19 +316,17 @@
 
   /* --------------------------------------------------------------- options */
   .options {
-    margin-top: 14px;
-    padding: 13px 0 14px;
-    border-top: 1px solid var(--border);
-    border-bottom: 1px solid var(--border);
+    margin: 0;
+    padding: 0;
     display: flex;
     flex-wrap: wrap;
-    justify-content: center;
+    justify-content: flex-end;
     align-items: flex-end;
-    gap: 10px 12px;
+    gap: 8px;
   }
   .opt { display: flex; flex-direction: column; gap: 4px; text-align: left; }
   .opt label {
-    font-size: 0.62rem;
+    font-size: 0.58rem;
     font-weight: 700;
     letter-spacing: 0.11em;
     text-transform: uppercase;
@@ -304,15 +336,15 @@
   .opt select {
     appearance: none;
     font-family: var(--font);
-    font-size: 0.82rem;
+    font-size: 0.76rem;
     font-weight: 550;
     color: var(--text);
     background-color: var(--panel-strong);
     border: 1px solid var(--border);
-    border-radius: 11px;
-    padding: 8px 28px 8px 12px;
-    min-width: 152px;
-    max-width: 230px;
+    border-radius: 10px;
+    padding: 8px 28px 8px 11px;
+    min-width: 136px;
+    max-width: 190px;
     cursor: pointer;
     outline: none;
     background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%),
@@ -331,10 +363,10 @@
   .mode-btn {
     appearance: none;
     font-family: inherit;
-    font-size: 0.82rem;
+    font-size: 0.76rem;
     font-weight: 600;
-    padding: 9px 16px;
-    border-radius: 11px;
+    padding: 9px 12px;
+    border-radius: 10px;
     cursor: pointer;
     color: var(--text);
     background: var(--panel-strong);
@@ -357,6 +389,28 @@
     font-size: 0.76rem;
     color: #A5B4FC;
   }
+
+  .wake {
+    margin-top: 14px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: 6px 8px;
+    font-size: 0.72rem;
+    color: var(--muted);
+  }
+  kbd {
+    font-family: var(--mono);
+    font-size: 0.68rem;
+    font-weight: 500;
+    padding: 4px 9px;
+    border-radius: 999px;
+    background: var(--chip);
+    border: 1px solid var(--border-strong);
+    color: var(--text);
+  }
+  .dot-sep { opacity: 0.45; }
 
   /* --------------------------------------------------------------- captions */
   .captions {
@@ -476,37 +530,85 @@
   .recent-row.user .txt { color: var(--muted); }
   .recent-row.buddy .txt { color: var(--text); opacity: 0.92; }
 
-  .wake {
-    margin-top: 14px;
-    padding-top: 12px;
+  .info-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    padding: 14px 18px 16px;
     border-top: 1px solid var(--border);
+    background: rgba(7, 9, 15, 0.18);
+  }
+  .info-card {
+    min-width: 0;
+    min-height: 72px;
+    padding: 10px 12px;
+    border-radius: 11px;
+    border: 1px solid var(--border-strong);
+    background: linear-gradient(135deg, var(--chip), rgba(255, 255, 255, 0.015));
+    text-align: left;
+  }
+  .info-label {
     display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
     align-items: center;
-    gap: 6px 8px;
-    font-size: 0.74rem;
-    color: var(--muted);
-  }
-  kbd {
-    font-family: var(--mono);
-    font-size: 0.7rem;
-    font-weight: 500;
-    padding: 4px 10px;
-    border-radius: 8px;
-    background: var(--chip);
-    border: 1px solid var(--border);
+    gap: 7px;
+    margin-bottom: 5px;
     color: var(--text);
+    font-size: 0.73rem;
+    font-weight: 600;
   }
-  .dot-sep { opacity: 0.45; }
+  .info-icon { color: #A5B4FC; font-size: 0.84rem; }
+  .info-copy {
+    overflow: hidden;
+    color: var(--muted);
+    font-size: 0.68rem;
+    line-height: 1.4;
+    text-overflow: ellipsis;
+  }
+  .command-list { display: flex; flex-wrap: wrap; gap: 4px; }
+  .command-list kbd { padding: 3px 7px; font-size: 0.61rem; }
+  .buddy-shell[data-theme="light"] .top {
+    background: linear-gradient(110deg, rgba(99, 102, 241, 0.08), rgba(255, 255, 255, 0.32));
+  }
+  .buddy-shell[data-theme="light"] .stage {
+    background:
+      radial-gradient(ellipse at 50% 35%, rgba(99, 102, 241, 0.08), transparent 52%),
+      linear-gradient(115deg, rgba(56, 189, 248, 0.025), transparent 36%, rgba(139, 92, 246, 0.025));
+  }
+  .buddy-shell[data-theme="light"] .info-grid { background: rgba(255, 255, 255, 0.45); }
+  .buddy-shell[data-theme="light"] .info-card {
+    background: linear-gradient(135deg, rgba(15, 23, 42, 0.025), rgba(255, 255, 255, 0.75));
+  }
 
-  @media (max-width: 560px) {
-    .buddy-shell { padding: 18px 16px 14px; border-radius: 20px; }
-    .orb-wrap { width: 160px; height: 160px; }
+  @media (max-width: 900px) {
+    .top-tools { align-items: flex-end; flex-wrap: wrap; }
+    .options { justify-content: flex-start; }
+    .chips { justify-content: flex-start; }
+  }
+  @media (max-width: 640px) {
+    .buddy-shell { min-height: 0; border-radius: 16px; }
+    .top { align-items: flex-start; padding: 14px; }
+    .top-tools { flex: 1 1 100%; justify-content: space-between; }
+    .options { flex: 1 1 auto; gap: 7px; }
+    .opt select { min-width: 120px; max-width: 155px; }
+    .chips { margin-left: auto; }
+    .stage { min-height: 320px; padding: 20px 14px 16px; }
+    .orb-wrap { width: 156px; height: 156px; }
     .orb { width: 106px; height: 106px; }
     .orb-icon { font-size: 2.1rem; }
     .status-title { font-size: 1.22rem; }
-    .opt select { min-width: 132px; }
+    .info-grid { grid-template-columns: 1fr; padding: 12px; gap: 8px; }
+    .info-card { min-height: 0; }
+  }
+  @media (max-width: 420px) {
+    .top-tools { align-items: stretch; }
+    .options { width: 100%; }
+    .opt { flex: 1 1 0; min-width: 0; }
+    .opt select { width: 100%; min-width: 0; max-width: none; }
+    .mode-btn { align-self: flex-end; }
+    .chips { margin-left: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; }
   }
 </style>
 </head>
@@ -517,27 +619,29 @@
       <div class="brand-logo" id="brandLogo">🤖</div>
       <div>
         <div class="brand-name" id="brandName">Buddy</div>
-        <div class="brand-sub">AI Assistant</div>
+        <div class="brand-sub">AI Voice Assistant</div>
       </div>
     </div>
-    <div class="chips">
-      <span class="chip" id="aiChip">Built-in skills</span>
-      <span class="chip" id="stateChip">Microphone off</span>
+    <div class="top-tools">
+      <section class="options" id="options" aria-label="Chat options">
+        <div class="opt">
+          <label for="providerSelect">Provider</label>
+          <select id="providerSelect" aria-label="AI provider"></select>
+        </div>
+        <div class="opt">
+          <label for="modelSelect">Model</label>
+          <select id="modelSelect" aria-label="Model"></select>
+        </div>
+        <button class="mode-btn" id="docModeBtn" type="button" aria-pressed="false"
+          title="When on, Buddy answers your questions from your uploaded documents">📄 Document chat</button>
+      </section>
+      <div class="chips">
+        <span class="chip" id="aiChip">Built-in skills</span>
+        <span class="chip" id="stateChip">Microphone off</span>
+      </div>
     </div>
   </header>
 
-  <section class="options" id="options" aria-label="Chat options">
-    <div class="opt">
-      <label for="providerSelect">Provider</label>
-      <select id="providerSelect" aria-label="AI provider"></select>
-    </div>
-    <div class="opt">
-      <label for="modelSelect">Model</label>
-      <select id="modelSelect" aria-label="Model"></select>
-    </div>
-    <button class="mode-btn" id="docModeBtn" type="button" aria-pressed="false"
-      title="When on, Buddy answers your questions from your uploaded documents">📄 Document chat</button>
-  </section>
   <div class="mode-hint hidden" id="modeHint">Document chat is on — questions are answered from your uploaded documents.</div>
 
   <main class="stage">
@@ -550,13 +654,19 @@
     </div>
 
     <div class="status-title" id="statusTitle" role="status" aria-live="polite">Ready when you are</div>
-    <div class="status-sub" id="statusSub">Tap <strong>Start Buddy</strong>, allow microphone access, then just speak — no typing needed.</div>
+    <div class="status-sub" id="statusSub">Tap <strong>Start Buddy</strong>, allow microphone access, and start speaking — no typing needed.</div>
 
     <div class="controls">
       <button class="btn primary" id="startBtn" type="button">🎙 Start Buddy</button>
       <button class="btn ghost hidden" id="stopBtn" type="button">⏹ End session</button>
       <button class="btn ghost small hidden" id="replayBtn" type="button">🔊 Play reply</button>
     </div>
+    <footer class="wake" id="wakeFooter">
+      <span>Wake words</span>
+      <span id="wakeWords"></span>
+      <span class="dot-sep">·</span>
+      <span>say</span><kbd>go to sleep</kbd><span>to dismiss</span>
+    </footer>
   </main>
 
   <section class="captions" id="captions" aria-live="polite">
@@ -582,12 +692,22 @@
     <div id="recentRows"></div>
   </section>
 
-  <footer class="wake" id="wakeFooter">
-    <span>Wake words</span>
-    <span id="wakeWords"></span>
-    <span class="dot-sep">·</span>
-    <span>say</span><kbd>go to sleep</kbd><span>to dismiss</span>
-  </footer>
+  <section class="info-grid" aria-label="Buddy assistant information">
+    <article class="info-card">
+      <div class="info-label"><span class="info-icon" aria-hidden="true">▤</span>Document context</div>
+      <div class="info-copy" id="contextCopy">Switch on Document chat to ground answers in your uploads.</div>
+    </article>
+    <article class="info-card">
+      <div class="info-label"><span class="info-icon" aria-hidden="true">◉</span>Voice input</div>
+      <div class="info-copy" id="audioCopy">Microphone off · echo cancellation enabled</div>
+    </article>
+    <article class="info-card">
+      <div class="info-label"><span class="info-icon" aria-hidden="true">✦</span>Quick commands</div>
+      <div class="command-list">
+        <kbd>What time is it?</kbd><kbd>Search the web for…</kbd>
+      </div>
+    </article>
+  </section>
 </div>
 
 <script>
@@ -639,12 +759,14 @@
   const docModeBtn = $("docModeBtn");
   const modeHint = $("modeHint");
   const sourcesBox = $("sources");
+  const contextCopy = $("contextCopy");
+  const audioCopy = $("audioCopy");
 
   const STATE = {
     idle: {
       icon: "🎙",
       title: "Ready when you are",
-      sub: "Tap Start Buddy, allow microphone access, then just speak.",
+      sub: "Tap <strong>Start Buddy</strong>, allow microphone access, and start speaking — no typing needed.",
       chip: "Microphone off",
     },
     sleeping: {
@@ -719,6 +841,11 @@
     // constant strings (never user or model text).
     $("statusSub").innerHTML = info.sub.replace(/<strong>/g, "<strong>");
     stateChip.textContent = info.chip;
+    audioCopy.textContent = name === "idle"
+      ? "Microphone off · permissions requested on start"
+      : name === "hearing"
+        ? "Listening · echo cancellation and noise suppression on"
+        : "Microphone active · echo cancellation and noise suppression on";
     startBtn.classList.toggle("hidden", name !== "idle");
     stopBtn.classList.toggle("hidden", name === "idle");
     if (name !== "speaking") hideReplay();
@@ -800,6 +927,9 @@
     docModeBtn.setAttribute("aria-pressed", docMode ? "true" : "false");
     docModeBtn.textContent = docMode ? "📄 Document chat · On" : "📄 Document chat";
     modeHint.classList.toggle("hidden", !docMode);
+    contextCopy.textContent = docMode
+      ? "Document chat is on · questions use your uploaded documents."
+      : "Switch on Document chat to ground answers in your uploads.";
     resize();
   }
 

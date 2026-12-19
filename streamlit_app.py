@@ -485,7 +485,7 @@ THEME_CSS_TEMPLATE = """
     #MainMenu, footer { display: none !important; }
     .stApp .block-container, .stMainBlockContainer {
         max-width: 1240px;
-        padding-top: 3.6rem;
+        padding-top: 0rem;
         padding-bottom: 7.5rem;
     }
 
@@ -1965,8 +1965,8 @@ def buddy_page() -> None:
         return
 
     dca_page_header(
-        "Buddy- AI Assistant",
-        "Hands-free real-time voice analysis across your knowledge base.",
+        "Buddy AI Assistant",
+        "Voice-first document intelligence companion.",
     )
 
     providers = [
