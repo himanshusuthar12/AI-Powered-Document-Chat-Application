@@ -242,3 +242,62 @@ class SpeechProvidersOut(BaseModel):
     can_use_ai: bool
     stt: dict[str, Any]
     tts: dict[str, Any]
+
+
+class BuddyRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=2000)
+    awake: bool = False
+
+
+class BuddyAction(BaseModel):
+    type: str
+    url: str
+    label: str
+
+
+class BuddyOut(BaseModel):
+    reply: str
+    intent: str
+    activated: bool
+    awake: bool
+    sleeping: bool
+    action: BuddyAction | None = None
+    provider: str
+    model: str
+    seconds: float
+
+
+class BuddyStatusOut(BaseModel):
+    name: str
+    wake_words: list[str]
+    skills: list[str]
+    can_use_ai: bool
+    # Configured providers/models the account may pick for chat replies.
+    providers: list[ProviderInfo] = Field(default_factory=list)
+    default_provider: str | None = None
+
+
+class BuddyChatRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=2000)
+    awake: bool = False
+    # Optional chat options: provider/model selection plus document scope.
+    provider: Provider | None = None
+    model_name: str | None = Field(default=None, max_length=128)
+    document_ids: list[int] = Field(default_factory=list, max_length=50)
+    # Administrators only (ignored for regular accounts).
+    owner_ids: list[int] = Field(default_factory=list, max_length=50)
+    # Explicit Document chat mode: every non-skill question searches documents.
+    document_mode: bool = False
+
+    @field_validator("message")
+    @classmethod
+    def normalize_message(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized:
+            raise ValueError("Message cannot be empty")
+        return normalized
+
+
+class BuddyChatOut(BuddyOut):
+    citations: list[Citation] = Field(default_factory=list)
+    history_id: int | None = None

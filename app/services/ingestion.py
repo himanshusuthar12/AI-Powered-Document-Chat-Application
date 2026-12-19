@@ -1,4 +1,4 @@
-"""Transactional document ingestion and Qdrant index maintenance."""
+"""Transactional document ingestion and FAISS index maintenance."""
 
 from __future__ import annotations
 
@@ -18,8 +18,8 @@ from app.services.documents import (
 )
 from app.services.vectorstore import (
     VectorStoreError,
-    collection_point_count,
     delete_document_points,
+    index_point_count,
     replace_document_points,
 )
 
@@ -48,7 +48,7 @@ def _chunk_documents(document: Document, chunks: list) -> list[LangChainDocument
 
 
 def index_document(db: Session, document: Document) -> None:
-    """(Re-)index the persisted chunks of one document into Qdrant."""
+    """(Re-)index the persisted chunks of one document into FAISS."""
     chunks = list(
         db.scalars(
             select(DocumentChunk)
@@ -64,7 +64,7 @@ def index_document(db: Session, document: Document) -> None:
 def ingest_document(db: Session, document: Document) -> None:
     """Extract, chunk, persist and index a document.
 
-    The Qdrant replacement happens before the database transaction commits. If
+    The FAISS replacement happens before the database transaction commits. If
     indexing fails, the database is rolled back and the previous points are
     kept, so the index and the database never disagree about a document.
     """
@@ -98,13 +98,13 @@ def ingest_document(db: Session, document: Document) -> None:
 
 
 def remove_document_points(db: Session, document_id: int) -> None:
-    """Delete a document's points from Qdrant (called after the row is gone)."""
+    """Delete a document's vectors from FAISS (called after the row is gone)."""
     delete_document_points(document_id)
     db.commit()
 
 
 def backfill_all_documents(db: Session) -> int:
-    """Index every ready document's stored chunks (used when Qdrant is empty)."""
+    """Index every ready document's stored chunks (used when the index is empty)."""
     ready = list(db.scalars(select(Document).where(Document.status == "ready")).all())
     indexed = 0
     for document in ready:
@@ -119,18 +119,18 @@ def backfill_all_documents(db: Session) -> int:
 
 
 def maybe_backfill(db: Session) -> None:
-    """One-time backfill of legacy documents into an empty Qdrant collection."""
-    if not settings.qdrant_auto_backfill or settings.app_env == "test":
+    """One-time backfill of legacy documents into an empty FAISS index."""
+    if not settings.faiss_auto_backfill or settings.app_env == "test":
         return
     try:
-        if collection_point_count() > 0:
+        if index_point_count() > 0:
             return
     except VectorStoreError:
-        logger.warning("Qdrant unreachable at startup; skipping backfill")
+        logger.warning("Vector index unreachable at startup; skipping backfill")
         return
     count = backfill_all_documents(db)
     if count:
-        logger.info("Backfilled %d document(s) into Qdrant", count)
+        logger.info("Backfilled %d document(s) into FAISS", count)
 
 
 def remove_file_if_managed(stored_path: str) -> None:

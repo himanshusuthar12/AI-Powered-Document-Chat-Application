@@ -77,13 +77,10 @@ class Settings(BaseSettings):
     provider_models_json: str = ""
     model_pricing_json: str = "{}"
 
-    # Qdrant vector database. With no QDRANT_URL the app runs an embedded,
-    # file-persisted instance under <vector_dir>/qdrant (no server needed).
-    qdrant_url: str | None = None
-    qdrant_api_key: str | None = None
-    qdrant_collection: str = "document_chunks"
-    qdrant_local_path: str = "./vector_data/qdrant"
-    qdrant_auto_backfill: bool = True
+    # Local FAISS vector index. No server or API key is required: the index is
+    # persisted on disk and rebuilt from the database when missing or empty.
+    faiss_index_path: str = "./vector_data/faiss"
+    faiss_auto_backfill: bool = True
 
     # Speech services (speech-to-text / text-to-speech).
     # "auto" resolves at call time: OpenAI when a key is configured, the
@@ -201,7 +198,13 @@ class Settings(BaseSettings):
                 hide_password=False
             )
 
-        for field in ("upload_dir", "vector_dir", "backup_dir", "voice_models_dir"):
+        for field in (
+            "upload_dir",
+            "vector_dir",
+            "backup_dir",
+            "voice_models_dir",
+            "faiss_index_path",
+        ):
             path = Path(getattr(self, field)).expanduser()
             if not path.is_absolute():
                 path = (API_DIR / path).resolve()

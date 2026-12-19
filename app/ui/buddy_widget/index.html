@@ -1,0 +1,1482 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Buddy - AI Assistant</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+
+  :root {
+    color-scheme: dark;
+    --font: 'Inter', "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
+    --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    font-family: var(--font);
+    overflow: hidden;
+  }
+  .hidden { display: none !important; }
+
+  .buddy-shell {
+    --bg1: #10131E;
+    --bg2: #0B0D14;
+    --panel: rgba(11, 13, 20, 0.55);
+    --panel-strong: rgba(16, 19, 30, 0.78);
+    --border: rgba(255, 255, 255, 0.08);
+    --border-strong: rgba(255, 255, 255, 0.14);
+    --text: #E2E8F0;
+    --muted: #94A3B8;
+    --chip: rgba(255, 255, 255, 0.04);
+    --c1: #818CF8;
+    --c2: #8B5CF6;
+    --glow: rgba(99, 102, 241, 0.35);
+    --grid: rgba(255, 255, 255, 0.018);
+    --ambient1: rgba(99, 102, 241, 0.20);
+    --ambient2: rgba(139, 92, 246, 0.12);
+    --shadow: rgba(0, 0, 0, 0.45);
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    min-height: 560px;
+    margin: 0 auto;
+    padding: 0;
+    border-radius: 20px;
+    border: 1px solid var(--border);
+    background-color: var(--bg2);
+    background-image:
+      radial-gradient(760px 300px at 50% 0%, var(--ambient1), transparent 65%),
+      radial-gradient(520px 260px at 88% 6%, var(--ambient2), transparent 62%),
+      linear-gradient(var(--grid) 1px, transparent 1px),
+      linear-gradient(90deg, var(--grid) 1px, transparent 1px),
+      linear-gradient(180deg, var(--bg1), var(--bg2));
+    background-size: 100% 100%, 100% 100%, 36px 36px, 36px 36px, 100% 100%;
+    color: var(--text);
+    overflow: hidden;
+    box-shadow: 0 24px 70px var(--shadow), 0 0 0 1px rgba(255, 255, 255, 0.02) inset;
+    transition: background-color 0.5s ease;
+    -webkit-font-smoothing: antialiased;
+  }
+  .buddy-shell[data-theme="light"] {
+    --bg1: #FFFFFF;
+    --bg2: #F5F7FB;
+    --panel: rgba(255, 255, 255, 0.78);
+    --panel-strong: rgba(255, 255, 255, 0.92);
+    --border: rgba(15, 23, 42, 0.10);
+    --border-strong: rgba(15, 23, 42, 0.18);
+    --text: #0F172A;
+    --muted: #64748B;
+    --chip: rgba(15, 23, 42, 0.04);
+    --grid: rgba(15, 23, 42, 0.03);
+    --ambient1: rgba(99, 102, 241, 0.10);
+    --ambient2: rgba(139, 92, 246, 0.08);
+    --shadow: rgba(15, 23, 42, 0.12);
+    box-shadow: 0 20px 50px var(--shadow);
+  }
+
+  .buddy-shell[data-state="sleeping"] { --c1: #818CF8; --c2: #7C3AED; --glow: rgba(99, 102, 241, 0.35); }
+  .buddy-shell[data-state="awake"]    { --c1: #38BDF8; --c2: #6366F1; --glow: rgba(56, 189, 248, 0.30); }
+  .buddy-shell[data-state="hearing"]  { --c1: #22D3EE; --c2: #818CF8; --glow: rgba(56, 189, 248, 0.38); }
+  .buddy-shell[data-state="thinking"] { --c1: #FBBF24; --c2: #F472B6; --glow: rgba(245, 158, 11, 0.28); }
+  .buddy-shell[data-state="speaking"] { --c1: #E879F9; --c2: #8B5CF6; --glow: rgba(192, 132, 252, 0.40); }
+
+  /* ---------------------------------------------------------------- header */
+  .top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    flex-wrap: wrap;
+    padding: 16px 20px;
+    border-bottom: 1px solid var(--border);
+    background: linear-gradient(110deg, rgba(30, 41, 59, 0.62), rgba(30, 41, 59, 0.12));
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand-logo {
+    width: 42px; height: 42px; border-radius: 13px; flex: 0 0 auto;
+    display: grid; place-items: center;
+    font-size: 1.2rem;
+    background: linear-gradient(135deg, #6366F1, #8B5CF6 55%, #D946EF);
+    box-shadow: 0 8px 24px rgba(99, 102, 241, 0.38);
+  }
+  .brand-name { font-weight: 650; font-size: 1.04rem; letter-spacing: -0.015em; line-height: 1.15; color: var(--text); }
+  .brand-sub { font-size: 0.74rem; color: var(--muted); }
+  .top-tools { display: flex; align-items: center; justify-content: flex-end; gap: 12px; flex: 1 1 auto; }
+  .chips { display: flex; gap: 7px; flex-wrap: wrap; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 0.68rem; font-weight: 600;
+    padding: 6px 10px; border-radius: 999px;
+    background: var(--chip); color: var(--muted);
+    border: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  .chip::before {
+    content: ""; width: 6px; height: 6px; border-radius: 50%;
+    background: currentColor; box-shadow: 0 0 8px currentColor;
+    flex: 0 0 auto;
+  }
+  #aiChip { color: #6EE7B7; background: rgba(16, 185, 129, 0.10); border-color: rgba(16, 185, 129, 0.22); }
+  .buddy-shell[data-theme="light"] #aiChip { color: #047857; background: rgba(16, 185, 129, 0.10); }
+  .buddy-shell[data-state="awake"] #stateChip,
+  .buddy-shell[data-state="hearing"] #stateChip { color: #67E8F9; border-color: rgba(34, 211, 238, 0.28); }
+  .buddy-shell[data-state="thinking"] #stateChip { color: #FCD34D; border-color: rgba(251, 191, 36, 0.28); }
+  .buddy-shell[data-state="speaking"] #stateChip { color: #D8B4FE; border-color: rgba(192, 132, 252, 0.3); }
+
+  /* ------------------------------------------------------------------ stage */
+  .stage {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    justify-content: center;
+    min-height: 340px;
+    padding: 22px 20px 18px;
+    background:
+      radial-gradient(ellipse at 50% 35%, rgba(99, 102, 241, 0.11), transparent 52%),
+      linear-gradient(115deg, rgba(56, 189, 248, 0.025), transparent 36%, rgba(139, 92, 246, 0.04));
+  }
+  .orb-wrap {
+    position: relative;
+    width: 180px; height: 180px;
+    display: grid; place-items: center;
+    margin-bottom: 10px;
+    isolation: isolate;
+  }
+  .orb-wrap::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    left: -150px;
+    right: -150px;
+    top: 50%;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, rgba(129, 140, 248, 0.10), rgba(56, 189, 248, 0.52), rgba(192, 132, 252, 0.48), transparent);
+    box-shadow: 0 0 22px rgba(129, 140, 248, 0.34);
+    transform: translateY(-50%);
+  }
+  .ring {
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    border: 1px solid color-mix(in srgb, var(--c2) 28%, transparent);
+    opacity: 0.7;
+    pointer-events: none;
+    transition: border-color 0.4s ease;
+  }
+  .ring.r2 { inset: 16px; }
+  .ring.r3 { inset: 32px; }
+  .buddy-shell[data-state="awake"] .ring,
+  .buddy-shell[data-state="hearing"] .ring,
+  .buddy-shell[data-state="speaking"] .ring {
+    animation: ping 2.4s cubic-bezier(0.2, 0.6, 0.3, 1) infinite;
+  }
+  .buddy-shell[data-state="sleeping"] .ring { animation: ping-slow 4.6s ease-out infinite; }
+  .ring.r2 { animation-delay: 0.75s !important; }
+  .ring.r3 { animation-delay: 1.5s !important; }
+  @keyframes ping {
+    0%   { transform: scale(0.72); opacity: 0.75; }
+    100% { transform: scale(1.18); opacity: 0; }
+  }
+  @keyframes ping-slow {
+    0%   { transform: scale(0.78); opacity: 0.4; }
+    100% { transform: scale(1.12); opacity: 0; }
+  }
+  .orb {
+    position: relative;
+    width: 124px; height: 124px;
+    border-radius: 50%;
+    display: grid; place-items: center;
+    background:
+      radial-gradient(circle at 32% 30%,
+        color-mix(in srgb, var(--c1) 35%, #fff) 0%,
+        var(--c1) 28%,
+        var(--c2) 64%,
+        color-mix(in srgb, var(--c2) 55%, #0B0D14) 100%);
+    box-shadow:
+      inset 0 8px 24px rgba(255, 255, 255, 0.36),
+      inset 0 -10px 26px rgba(18, 14, 58, 0.62),
+      0 0 45px color-mix(in srgb, var(--c1) 55%, transparent),
+      0 0 90px color-mix(in srgb, var(--c2) 34%, transparent);
+    transition: background 0.35s ease, box-shadow 0.35s ease, transform 0.25s ease;
+    animation: breathe 3.8s ease-in-out infinite;
+  }
+  .buddy-shell[data-state="hearing"] .orb { animation: breathe-fast 0.9s ease-in-out infinite; }
+  .buddy-shell[data-state="thinking"] .orb { animation: spin-pulse 1.4s ease-in-out infinite; }
+  .buddy-shell[data-state="speaking"] .orb { animation: talk 0.9s ease-in-out infinite; }
+  .buddy-shell[data-state="idle"] .orb { animation-duration: 5s; }
+  @keyframes breathe { 0%,100% { transform: scale(1); } 50% { transform: scale(1.045); } }
+  @keyframes breathe-fast { 0%,100% { transform: scale(1.02); } 50% { transform: scale(1.1); } }
+  @keyframes spin-pulse {
+    0%,100% { transform: scale(0.97) rotate(-4deg); }
+    50%     { transform: scale(1.06) rotate(4deg); }
+  }
+  @keyframes talk {
+    0%,100% { transform: scale(1); }
+    50%     { transform: scale(1.08); }
+  }
+  .orb-icon {
+    font-size: 2.45rem; line-height: 1;
+    filter: drop-shadow(0 2px 10px rgba(255, 255, 255, 0.45));
+    user-select: none;
+  }
+  .buddy-shell[data-state="thinking"] .orb-icon { animation: blink 1.1s ease-in-out infinite; }
+  @keyframes blink { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+  .bars {
+    position: absolute;
+    bottom: -6px;
+    display: flex;
+    align-items: flex-end;
+    gap: 5px;
+    height: 30px;
+    opacity: 0;
+    transition: opacity 0.2s ease;
+  }
+  .buddy-shell[data-state="hearing"] .bars,
+  .buddy-shell[data-state="speaking"] .bars { opacity: 1; }
+  .bars i {
+    display: block; width: 4px; height: 8px; border-radius: 999px;
+    background: linear-gradient(180deg, #38BDF8, #818CF8);
+    animation: wave 0.85s ease-in-out infinite;
+  }
+  .bars i:nth-child(1) { animation-delay: 0.00s; }
+  .bars i:nth-child(2) { animation-delay: 0.12s; }
+  .bars i:nth-child(3) { animation-delay: 0.24s; }
+  .bars i:nth-child(4) { animation-delay: 0.06s; }
+  .bars i:nth-child(5) { animation-delay: 0.30s; }
+  .bars i:nth-child(6) { animation-delay: 0.18s; }
+  .bars i:nth-child(7) { animation-delay: 0.09s; }
+  @keyframes wave { 0%,100% { height: 7px; } 50% { height: 26px; } }
+
+  .status-title {
+    font-size: clamp(1.35rem, 2.2vw, 1.62rem);
+    font-weight: 650;
+    letter-spacing: -0.02em;
+    margin-top: 0;
+    color: var(--text);
+  }
+  .status-sub {
+    margin-top: 6px;
+    max-width: 600px;
+    font-size: 0.84rem;
+    line-height: 1.5;
+    color: var(--muted);
+    min-height: 1.5em;
+  }
+  .status-sub strong { color: var(--text); }
+  .controls {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    margin-top: 16px;
+    flex-wrap: wrap;
+  }
+  .btn {
+    appearance: none;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    padding: 12px 26px;
+    font-family: inherit;
+    font-size: 0.94rem;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    transition: transform 0.12s ease, box-shadow 0.2s ease, filter 0.2s ease, background 0.2s ease;
+    user-select: none;
+  }
+  .btn:active { transform: scale(0.97); }
+  .btn.primary {
+    color: #fff;
+    background: linear-gradient(135deg, #6366F1, #7C3AED 60%, #8B5CF6);
+    box-shadow: 0 12px 30px rgba(99, 102, 241, 0.38);
+  }
+  .btn.primary:hover { filter: brightness(1.09); transform: translateY(-1px); }
+  .btn:focus-visible, .mode-btn:focus-visible, .opt select:focus-visible {
+    outline: 2px solid #A5B4FC;
+    outline-offset: 3px;
+  }
+  .btn:disabled { cursor: wait; opacity: 0.7; }
+  .btn.ghost {
+    color: var(--text);
+    background: var(--chip);
+    border-color: var(--border-strong);
+  }
+  .btn.ghost:hover { background: var(--panel-strong); border-color: rgba(129, 140, 248, 0.4); }
+  .btn.small { padding: 8px 16px; font-size: 0.82rem; }
+
+  /* --------------------------------------------------------------- options */
+  .options {
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: flex-end;
+    gap: 8px;
+  }
+  .opt { display: flex; flex-direction: column; gap: 4px; text-align: left; }
+  .opt label {
+    font-size: 0.58rem;
+    font-weight: 700;
+    letter-spacing: 0.11em;
+    text-transform: uppercase;
+    color: var(--muted);
+    padding-left: 2px;
+  }
+  .opt select {
+    appearance: none;
+    font-family: var(--font);
+    font-size: 0.76rem;
+    font-weight: 550;
+    color: var(--text);
+    background-color: var(--panel-strong);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 8px 28px 8px 11px;
+    min-width: 136px;
+    max-width: 190px;
+    cursor: pointer;
+    outline: none;
+    background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+      linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+    background-position: calc(100% - 15px) 53%, calc(100% - 10px) 53%;
+    background-size: 5px 5px, 5px 5px;
+    background-repeat: no-repeat;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+  .opt select:hover, .opt select:focus {
+    border-color: rgba(99, 102, 241, 0.65);
+    box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.22);
+  }
+  .opt select option { background: #10131E; color: #E2E8F0; }
+  .buddy-shell[data-theme="light"] .opt select option { background: #ffffff; color: #0F172A; }
+  .mode-btn {
+    appearance: none;
+    font-family: inherit;
+    font-size: 0.76rem;
+    font-weight: 600;
+    padding: 9px 12px;
+    border-radius: 10px;
+    cursor: pointer;
+    color: var(--text);
+    background: var(--panel-strong);
+    border: 1px solid var(--border);
+    transition: transform 0.12s ease, box-shadow 0.2s ease, background 0.2s ease, border-color 0.2s ease;
+    white-space: nowrap;
+    align-self: flex-end;
+  }
+  .mode-btn:hover { border-color: rgba(129, 140, 248, 0.45); background: var(--chip); }
+  .mode-btn:active { transform: scale(0.97); }
+  .mode-btn.active {
+    color: #fff;
+    background: linear-gradient(135deg, #6366F1, #8B5CF6);
+    border-color: transparent;
+    box-shadow: 0 8px 22px rgba(99, 102, 241, 0.34);
+  }
+  .mode-hint {
+    margin-top: 10px;
+    text-align: center;
+    font-size: 0.76rem;
+    color: #A5B4FC;
+  }
+
+  .wake {
+    margin-top: 14px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    gap: 6px 8px;
+    font-size: 0.72rem;
+    color: var(--muted);
+  }
+  kbd {
+    font-family: var(--mono);
+    font-size: 0.68rem;
+    font-weight: 500;
+    padding: 4px 9px;
+    border-radius: 999px;
+    background: var(--chip);
+    border: 1px solid var(--border-strong);
+    color: var(--text);
+  }
+  .dot-sep { opacity: 0.45; }
+
+  /* --------------------------------------------------------------- captions */
+  .captions {
+    margin-top: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-height: 0;
+  }
+  .caption {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    text-align: left;
+    padding: 12px 15px;
+    border-radius: 16px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+  }
+  .caption .who {
+    flex: 0 0 auto;
+    font-size: 0.62rem;
+    font-weight: 700;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    padding: 4px 9px;
+    border-radius: 8px;
+    margin-top: 1px;
+  }
+  .caption.you .who { background: rgba(99, 102, 241, 0.18); color: #A5B4FC; }
+  .caption.buddy .who { background: rgba(139, 92, 246, 0.2); color: #C4B5FD; }
+  .buddy-shell[data-theme="light"] .caption.you .who { color: #4338CA; }
+  .buddy-shell[data-theme="light"] .caption.buddy .who { color: #6D28D9; }
+  .caption-body { flex: 1 1 auto; min-width: 0; }
+  .caption-text { font-size: 0.94rem; line-height: 1.55; white-space: pre-wrap; word-break: break-word; color: var(--text); }
+  .caption.buddy.ignored .caption-text { color: var(--muted); font-style: italic; }
+  .caption-meta { margin-top: 6px; font-size: 0.72rem; color: var(--muted); font-family: var(--mono); }
+  .action-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 9px;
+    padding: 8px 15px;
+    border-radius: 999px;
+    text-decoration: none;
+    font-size: 0.84rem;
+    font-weight: 600;
+    color: #fff;
+    background: linear-gradient(135deg, #6366F1, #8B5CF6);
+    box-shadow: 0 8px 22px rgba(99, 102, 241, 0.36);
+  }
+  .action-link:hover { filter: brightness(1.08); }
+  .sources { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
+  .source-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 100%;
+    padding: 4px 10px;
+    border-radius: 8px;
+    font-family: var(--mono);
+    font-size: 0.7rem;
+    font-weight: 500;
+    color: #A5B4FC;
+    background: rgba(99, 102, 241, 0.12);
+    border: 1px solid rgba(99, 102, 241, 0.26);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .buddy-shell[data-theme="light"] .source-chip { color: #4338CA; }
+  .source-more { color: var(--muted); font-size: 0.7rem; padding: 4px 2px; font-family: var(--mono); }
+
+  .error-banner {
+    margin-top: 10px;
+    padding: 10px 15px;
+    border-radius: 13px;
+    font-size: 0.85rem;
+    text-align: left;
+    background: rgba(239, 68, 68, 0.10);
+    border: 1px solid rgba(239, 68, 68, 0.28);
+    color: #FCA5A5;
+  }
+  .buddy-shell[data-theme="light"] .error-banner { color: #B91C1C; }
+
+  /* ---------------------------------------------------------------- recent */
+  .recent {
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    text-align: left;
+  }
+  .recent-title {
+    font-size: 0.62rem;
+    font-weight: 700;
+    letter-spacing: 0.13em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 2px;
+  }
+  .recent-row { display: flex; gap: 8px; align-items: baseline; font-size: 0.82rem; line-height: 1.45; }
+  .recent-row .tag {
+    flex: 0 0 auto;
+    font-family: var(--mono);
+    font-size: 0.62rem;
+    font-weight: 600;
+    width: 46px;
+    color: var(--muted);
+  }
+  .recent-row.user .tag { color: #A5B4FC; }
+  .recent-row.buddy .tag { color: #C4B5FD; }
+  .recent-row.user .txt { color: var(--muted); }
+  .recent-row.buddy .txt { color: var(--text); opacity: 0.92; }
+
+  .info-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    padding: 14px 18px 16px;
+    border-top: 1px solid var(--border);
+    background: rgba(7, 9, 15, 0.18);
+  }
+  .info-card {
+    min-width: 0;
+    min-height: 72px;
+    padding: 10px 12px;
+    border-radius: 11px;
+    border: 1px solid var(--border-strong);
+    background: linear-gradient(135deg, var(--chip), rgba(255, 255, 255, 0.015));
+    text-align: left;
+  }
+  .info-label {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin-bottom: 5px;
+    color: var(--text);
+    font-size: 0.73rem;
+    font-weight: 600;
+  }
+  .info-icon { color: #A5B4FC; font-size: 0.84rem; }
+  .info-copy {
+    overflow: hidden;
+    color: var(--muted);
+    font-size: 0.68rem;
+    line-height: 1.4;
+    text-overflow: ellipsis;
+  }
+  .command-list { display: flex; flex-wrap: wrap; gap: 4px; }
+  .command-list kbd { padding: 3px 7px; font-size: 0.61rem; }
+  .buddy-shell[data-theme="light"] .top {
+    background: linear-gradient(110deg, rgba(99, 102, 241, 0.08), rgba(255, 255, 255, 0.32));
+  }
+  .buddy-shell[data-theme="light"] .stage {
+    background:
+      radial-gradient(ellipse at 50% 35%, rgba(99, 102, 241, 0.08), transparent 52%),
+      linear-gradient(115deg, rgba(56, 189, 248, 0.025), transparent 36%, rgba(139, 92, 246, 0.025));
+  }
+  .buddy-shell[data-theme="light"] .info-grid { background: rgba(255, 255, 255, 0.45); }
+  .buddy-shell[data-theme="light"] .info-card {
+    background: linear-gradient(135deg, rgba(15, 23, 42, 0.025), rgba(255, 255, 255, 0.75));
+  }
+
+  @media (max-width: 900px) {
+    .top-tools { align-items: flex-end; flex-wrap: wrap; }
+    .options { justify-content: flex-start; }
+    .chips { justify-content: flex-start; }
+  }
+  @media (max-width: 640px) {
+    .buddy-shell { min-height: 0; border-radius: 16px; }
+    .top { align-items: flex-start; padding: 14px; }
+    .top-tools { flex: 1 1 100%; justify-content: space-between; }
+    .options { flex: 1 1 auto; gap: 7px; }
+    .opt select { min-width: 120px; max-width: 155px; }
+    .chips { margin-left: auto; }
+    .stage { min-height: 320px; padding: 20px 14px 16px; }
+    .orb-wrap { width: 156px; height: 156px; }
+    .orb { width: 106px; height: 106px; }
+    .orb-icon { font-size: 2.1rem; }
+    .status-title { font-size: 1.22rem; }
+    .info-grid { grid-template-columns: 1fr; padding: 12px; gap: 8px; }
+    .info-card { min-height: 0; }
+  }
+  @media (max-width: 420px) {
+    .top-tools { align-items: stretch; }
+    .options { width: 100%; }
+    .opt { flex: 1 1 0; min-width: 0; }
+    .opt select { width: 100%; min-width: 0; max-width: none; }
+    .mode-btn { align-self: flex-end; }
+    .chips { margin-left: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; }
+  }
+</style>
+</head>
+<body>
+<div class="buddy-shell" id="shell" data-state="idle" data-theme="dark">
+  <header class="top">
+    <div class="brand">
+      <div class="brand-logo" id="brandLogo">🤖</div>
+      <div>
+        <div class="brand-name" id="brandName">Buddy</div>
+        <div class="brand-sub">AI Voice Assistant</div>
+      </div>
+    </div>
+    <div class="top-tools">
+      <section class="options" id="options" aria-label="Chat options">
+        <div class="opt">
+          <label for="providerSelect">Provider</label>
+          <select id="providerSelect" aria-label="AI provider"></select>
+        </div>
+        <div class="opt">
+          <label for="modelSelect">Model</label>
+          <select id="modelSelect" aria-label="Model"></select>
+        </div>
+        <button class="mode-btn" id="docModeBtn" type="button" aria-pressed="false"
+          title="When on, Buddy answers your questions from your uploaded documents">📄 Document chat</button>
+      </section>
+      <div class="chips">
+        <span class="chip" id="aiChip">Built-in skills</span>
+        <span class="chip" id="stateChip">Microphone off</span>
+      </div>
+    </div>
+  </header>
+
+  <div class="mode-hint hidden" id="modeHint">Document chat is on — questions are answered from your uploaded documents.</div>
+
+  <main class="stage">
+    <div class="orb-wrap" aria-hidden="true">
+      <div class="ring r1"></div>
+      <div class="ring r2"></div>
+      <div class="ring r3"></div>
+      <div class="orb" id="orb"><span class="orb-icon" id="orbIcon">🎙</span></div>
+      <div class="bars" id="bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    </div>
+
+    <div class="status-title" id="statusTitle" role="status" aria-live="polite">Ready when you are</div>
+    <div class="status-sub" id="statusSub">Tap <strong>Start Buddy</strong>, allow microphone access, and start speaking — no typing needed.</div>
+
+    <div class="controls">
+      <button class="btn primary" id="startBtn" type="button">🎙 Start Buddy</button>
+      <button class="btn ghost hidden" id="stopBtn" type="button">⏹ End session</button>
+      <button class="btn ghost small hidden" id="replayBtn" type="button">🔊 Play reply</button>
+    </div>
+    <footer class="wake" id="wakeFooter">
+      <span>Wake words</span>
+      <span id="wakeWords"></span>
+      <span class="dot-sep">·</span>
+      <span>say</span><kbd>go to sleep</kbd><span>to dismiss</span>
+    </footer>
+  </main>
+
+  <section class="captions" id="captions" aria-live="polite">
+    <div class="caption you hidden" id="youCaption">
+      <span class="who">You</span>
+      <div class="caption-body"><div class="caption-text" id="youText"></div></div>
+    </div>
+    <div class="caption buddy hidden" id="buddyCaption">
+      <span class="who">Buddy</span>
+      <div class="caption-body">
+        <div class="caption-text" id="buddyText"></div>
+        <div class="caption-meta hidden" id="buddyMeta"></div>
+        <div class="sources hidden" id="sources"></div>
+        <a class="action-link hidden" id="actionLink" target="_blank" rel="noopener noreferrer"></a>
+      </div>
+    </div>
+  </section>
+
+  <div class="error-banner hidden" id="errorBanner" role="alert"></div>
+
+  <section class="recent hidden" id="recent">
+    <div class="recent-title">Recent conversation</div>
+    <div id="recentRows"></div>
+  </section>
+
+  <section class="info-grid" aria-label="Buddy assistant information">
+    <article class="info-card">
+      <div class="info-label"><span class="info-icon" aria-hidden="true">▤</span>Document context</div>
+      <div class="info-copy" id="contextCopy">Switch on Document chat to ground answers in your uploads.</div>
+    </article>
+    <article class="info-card">
+      <div class="info-label"><span class="info-icon" aria-hidden="true">◉</span>Voice input</div>
+      <div class="info-copy" id="audioCopy">Microphone off · echo cancellation enabled</div>
+    </article>
+    <article class="info-card">
+      <div class="info-label"><span class="info-icon" aria-hidden="true">✦</span>Quick commands</div>
+      <div class="command-list">
+        <kbd>What time is it?</kbd><kbd>Search the web for…</kbd>
+      </div>
+    </article>
+  </section>
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  // ------------------------------------------------------------------ bridge
+  // Minimal implementation of the Streamlit custom-component protocol
+  // (same messages streamlit-component-lib sends), so the widget has no
+  // external dependencies and works fully offline.
+  function post(type, data) {
+    window.parent.postMessage(Object.assign({ isStreamlitMessage: true, type: type }, data || {}), "*");
+  }
+  function sendValue(value) {
+    post("streamlit:setComponentValue", { value: value, dataType: "json" });
+  }
+  let lastHeight = -1;
+  function resize() {
+    const shell = document.getElementById("shell");
+    if (!shell) return;
+    const height = Math.ceil(shell.getBoundingClientRect().height) + 2;
+    if (height > 0 && height !== lastHeight) {
+      lastHeight = height;
+      post("streamlit:setFrameHeight", { height: height });
+    }
+  }
+
+  // ------------------------------------------------------------------- state
+  const $ = (id) => document.getElementById(id);
+  const shell = $("shell");
+  const startBtn = $("startBtn");
+  const stopBtn = $("stopBtn");
+  const replayBtn = $("replayBtn");
+  const errorBanner = $("errorBanner");
+  const youCaption = $("youCaption");
+  const buddyCaption = $("buddyCaption");
+  const youText = $("youText");
+  const buddyText = $("buddyText");
+  const buddyMeta = $("buddyMeta");
+  const actionLink = $("actionLink");
+  const recentBox = $("recent");
+  const recentRows = $("recentRows");
+  const wakeWordsEl = $("wakeWords");
+  const aiChip = $("aiChip");
+  const stateChip = $("stateChip");
+  const brandName = $("brandName");
+  const providerSelect = $("providerSelect");
+  const modelSelect = $("modelSelect");
+  const docModeBtn = $("docModeBtn");
+  const modeHint = $("modeHint");
+  const sourcesBox = $("sources");
+  const contextCopy = $("contextCopy");
+  const audioCopy = $("audioCopy");
+
+  const STATE = {
+    idle: {
+      icon: "🎙",
+      title: "Ready when you are",
+      sub: "Tap <strong>Start Buddy</strong>, allow microphone access, and start speaking — no typing needed.",
+      chip: "Microphone off",
+    },
+    sleeping: {
+      icon: "🌙",
+      title: "Sleeping — say “Hey Buddy”",
+      sub: "Buddy is listening for the wake word. Try “Hey Buddy, what time is it?” — it wakes up and answers out loud.",
+      chip: "Listening · asleep",
+    },
+    awake: {
+      icon: "🎙",
+      title: "Awake — listening",
+      sub: "Just speak normally. Say “go to sleep”, “goodbye” or “stop” to dismiss Buddy.",
+      chip: "Listening · awake",
+    },
+    hearing: {
+      icon: "🎙",
+      title: "Hearing you…",
+      sub: "Keep talking — Buddy answers as soon as you pause.",
+      chip: "Recording…",
+    },
+    thinking: {
+      icon: "✨",
+      title: "Thinking…",
+      sub: "Turning your voice into an answer.",
+      chip: "Working…",
+    },
+    speaking: {
+      icon: "🔊",
+      title: "Speaking…",
+      sub: "Buddy is answering out loud.",
+      chip: "Replying",
+    },
+  };
+
+  let awake = false;
+  let started = false;
+  let uiState = "idle";
+  let seq = Date.now();
+  let lastReplyId = 0;
+  let initialized = false;
+  let settingsSeq = Date.now();
+  let providers = [];
+  let selectedProvider = "";
+  let selectedModel = "";
+  let docMode = false;
+  let optionsSignature = "";
+
+  let stream = null;
+  let audioCtx = null;
+  let analyser = null;
+  let timeData = null;
+  let monitorTimer = null;
+  let recorder = null;
+  let chunks = [];
+  let recording = false;
+  let recStart = 0;
+  let silenceStart = 0;
+  let aboveCount = 0;
+  let noiseFloor = 0.006;
+  let ignoreUntil = 0;
+  let currentAudio = null;
+  let pendingAudioUrl = null;
+
+  // ------------------------------------------------------------------ helpers
+  function setState(name) {
+    uiState = name;
+    shell.dataset.state = name;
+    const info = STATE[name];
+    $("orbIcon").textContent = info.icon;
+    $("statusTitle").textContent = info.title;
+    // statusSub is static copy per state; use innerHTML only with our own
+    // constant strings (never user or model text).
+    $("statusSub").innerHTML = info.sub.replace(/<strong>/g, "<strong>");
+    stateChip.textContent = info.chip;
+    audioCopy.textContent = name === "idle"
+      ? "Microphone off · permissions requested on start"
+      : name === "hearing"
+        ? "Listening · echo cancellation and noise suppression on"
+        : "Microphone active · echo cancellation and noise suppression on";
+    startBtn.classList.toggle("hidden", name !== "idle");
+    stopBtn.classList.toggle("hidden", name === "idle");
+    if (name !== "speaking") hideReplay();
+    resize();
+  }
+
+  function showError(message) {
+    errorBanner.textContent = message;
+    errorBanner.classList.remove("hidden");
+    resize();
+  }
+  function hideError() {
+    errorBanner.classList.add("hidden");
+    errorBanner.textContent = "";
+    resize();
+  }
+
+  function clearCaptions() {
+    youCaption.classList.add("hidden");
+    buddyCaption.classList.add("hidden");
+    youText.textContent = "";
+    buddyText.textContent = "";
+    buddyMeta.classList.add("hidden");
+    actionLink.classList.add("hidden");
+    renderSources([]);
+    resize();
+  }
+
+  function renderSources(citations) {
+    sourcesBox.textContent = "";
+    const list = Array.isArray(citations) ? citations.filter(Boolean) : [];
+    if (!list.length) {
+      sourcesBox.classList.add("hidden");
+      return;
+    }
+    const shown = list.slice(0, 4);
+    shown.forEach(function (cite) {
+      const chip = document.createElement("span");
+      chip.className = "source-chip";
+      let label = "📄 " + (cite.filename || "Document");
+      if (cite.page_number) label += " · p." + cite.page_number;
+      else if (cite.section) label += " · " + String(cite.section).slice(0, 40);
+      chip.textContent = label;
+      if (cite.excerpt) chip.title = cite.excerpt;
+      sourcesBox.appendChild(chip);
+    });
+    if (list.length > shown.length) {
+      const more = document.createElement("span");
+      more.className = "source-more";
+      more.textContent = "+" + (list.length - shown.length) + " more";
+      sourcesBox.appendChild(more);
+    }
+    sourcesBox.classList.remove("hidden");
+  }
+
+  // ------------------------------------------------------------ chat options
+  function currentModels() {
+    const match = providers.find(function (item) { return item.id === selectedProvider; });
+    return (match && Array.isArray(match.models)) ? match.models : [];
+  }
+
+  function populateModels(preferred) {
+    const models = currentModels();
+    modelSelect.textContent = "";
+    models.forEach(function (name) {
+      const opt = document.createElement("option");
+      opt.value = name;
+      opt.textContent = name;
+      modelSelect.appendChild(opt);
+    });
+    if (models.indexOf(preferred) >= 0) selectedModel = preferred;
+    else selectedModel = models[0] || "";
+    modelSelect.value = selectedModel;
+    modelSelect.disabled = models.length === 0;
+  }
+
+  function updateModeUi() {
+    docModeBtn.classList.toggle("active", docMode);
+    docModeBtn.setAttribute("aria-pressed", docMode ? "true" : "false");
+    docModeBtn.textContent = docMode ? "📄 Document chat · On" : "📄 Document chat";
+    modeHint.classList.toggle("hidden", !docMode);
+    contextCopy.textContent = docMode
+      ? "Document chat is on · questions use your uploaded documents."
+      : "Switch on Document chat to ground answers in your uploads.";
+    resize();
+  }
+
+  function renderOptions(args) {
+    providers = Array.isArray(args.providers) ? args.providers : [];
+    if (!providers.length) {
+      providers = [{ id: "local", label: "Local retrieval", models: ["semantic-retrieval"] }];
+    }
+    selectedProvider = args.provider || providers[0].id;
+    if (!providers.some(function (item) { return item.id === selectedProvider; })) {
+      selectedProvider = providers[0].id;
+    }
+    const signature = JSON.stringify(providers.map(function (item) {
+      return [item.id, item.label, item.models];
+    }));
+    if (signature !== optionsSignature) {
+      optionsSignature = signature;
+      providerSelect.textContent = "";
+      providers.forEach(function (item) {
+        const opt = document.createElement("option");
+        opt.value = item.id;
+        opt.textContent = item.label || item.id;
+        providerSelect.appendChild(opt);
+      });
+    }
+    providerSelect.value = selectedProvider;
+    populateModels(args.model || "");
+    docMode = !!args.doc_mode;
+    updateModeUi();
+  }
+
+  function sendSettings() {
+    settingsSeq = Math.max(settingsSeq + 1, Date.now());
+    sendValue({
+      kind: "settings",
+      seq: settingsSeq,
+      provider: selectedProvider,
+      model: selectedModel,
+      doc_mode: docMode,
+    });
+  }
+
+  providerSelect.addEventListener("change", function () {
+    selectedProvider = providerSelect.value;
+    populateModels("");
+    sendSettings();
+  });
+  modelSelect.addEventListener("change", function () {
+    selectedModel = modelSelect.value;
+    sendSettings();
+  });
+  docModeBtn.addEventListener("click", function () {
+    docMode = !docMode;
+    updateModeUi();
+    sendSettings();
+  });
+
+  function showReplay(url) {
+    pendingAudioUrl = url;
+    replayBtn.classList.remove("hidden");
+    resize();
+  }
+  function hideReplay() {
+    pendingAudioUrl = null;
+    replayBtn.classList.add("hidden");
+  }
+
+  function renderRecent(history) {
+    recentRows.textContent = "";
+    if (!Array.isArray(history) || history.length < 2) {
+      recentBox.classList.add("hidden");
+      resize();
+      return;
+    }
+    const tail = history.slice(-6);
+    tail.forEach((item) => {
+      const row = document.createElement("div");
+      row.className = "recent-row " + (item.role === "user" ? "user" : "buddy");
+      const tag = document.createElement("span");
+      tag.className = "tag";
+      tag.textContent = item.role === "user" ? "YOU" : "BUDDY";
+      const txt = document.createElement("span");
+      txt.className = "txt";
+      txt.textContent = item.text || "";
+      row.appendChild(tag);
+      row.appendChild(txt);
+      recentRows.appendChild(row);
+    });
+    recentBox.classList.remove("hidden");
+    resize();
+  }
+
+  function renderWakeWords(words) {
+    wakeWordsEl.textContent = "";
+    const list = Array.isArray(words) && words.length ? words : ["Hey Buddy"];
+    list.forEach((word, index) => {
+      if (index > 0) {
+        const sep = document.createElement("span");
+        sep.className = "dot-sep";
+        sep.textContent = " · ";
+        wakeWordsEl.appendChild(sep);
+      }
+      const k = document.createElement("kbd");
+      k.textContent = word;
+      wakeWordsEl.appendChild(k);
+    });
+  }
+
+  // -------------------------------------------------------------- render loop
+  function showExchange(reply) {
+    if (reply.transcript) {
+      youText.textContent = reply.transcript;
+      youCaption.classList.remove("hidden");
+    } else {
+      youCaption.classList.add("hidden");
+    }
+    buddyCaption.classList.remove("ignored");
+    actionLink.classList.add("hidden");
+    renderSources([]);
+
+    if (reply.intent === "ignored") {
+      buddyCaption.classList.add("ignored");
+      buddyText.textContent = "Asleep — say “Hey Buddy” to wake me.";
+      buddyMeta.textContent = reply.meta || "asleep · wake word needed";
+      buddyMeta.classList.remove("hidden");
+      buddyCaption.classList.remove("hidden");
+    } else {
+      buddyText.textContent = reply.text || "";
+      if (reply.meta) {
+        buddyMeta.textContent = reply.meta;
+        buddyMeta.classList.remove("hidden");
+      } else {
+        buddyMeta.classList.add("hidden");
+      }
+      buddyCaption.classList.remove("hidden");
+      renderSources(reply.citations || []);
+      const action = reply.action;
+      if (action && action.url) {
+        actionLink.textContent = "↗ " + (action.label || "Open link");
+        actionLink.href = action.url;
+        actionLink.classList.remove("hidden");
+      }
+    }
+    resize();
+  }
+
+  function resumeListening() {
+    if (!started || !stream) {
+      started = false;
+      setState("idle");
+      return;
+    }
+    recording = false;
+    aboveCount = 0;
+    silenceStart = 0;
+    recStart = 0;
+    ignoreUntil = performance.now() + 260;
+    setState(awake ? "awake" : "sleeping");
+  }
+
+  function handleReply(reply) {
+    hideError();
+    if (!started) {
+      // Session was ended while waiting: show the answer, stay quiet.
+      if (reply.error) showError(reply.error);
+      else showExchange(reply);
+      return;
+    }
+    if (reply.error) {
+      clearCaptions();
+      showError(reply.error);
+      setState("thinking");
+      window.setTimeout(function () {
+        if (uiState === "thinking") resumeListening();
+      }, 1800);
+      return;
+    }
+    showExchange(reply);
+    if (reply.intent === "ignored") {
+      // No speech for ignored background chatter: stay quiet and keep listening.
+      resumeListening();
+      return;
+    }
+    if (reply.audio) {
+      playReplyAudio(reply.audio);
+      return;
+    }
+    if (reply.audio_error) {
+      showError("Voice playback unavailable: " + reply.audio_error);
+    }
+    // Text-only fallback: show the answer briefly, then keep listening.
+    setState("speaking");
+    window.setTimeout(function () {
+      if (uiState === "speaking") resumeListening();
+    }, 1500);
+  }
+
+  function playReplyAudio(url) {
+    const audio = new Audio(url);
+    currentAudio = audio;
+    setState("speaking");
+    audio.onended = function () {
+      if (currentAudio === audio) {
+        currentAudio = null;
+        resumeListening();
+      }
+    };
+    audio.onerror = function () {
+      if (currentAudio === audio) {
+        currentAudio = null;
+        showError("Could not play the reply audio.");
+        resumeListening();
+      }
+    };
+    const started = audio.play();
+    if (started && typeof started.catch === "function") {
+      started.catch(function () {
+        // Autoplay blocked: keep the reply visible and offer a manual play.
+        showReplay(url);
+      });
+    }
+  }
+
+  // ------------------------------------------------------------- audio input
+  function rms() {
+    analyser.getFloatTimeDomainData(timeData);
+    let sum = 0;
+    for (let i = 0; i < timeData.length; i++) {
+      const v = timeData[i];
+      sum += v * v;
+    }
+    return Math.sqrt(sum / timeData.length);
+  }
+
+  function tick() {
+    if (!started || !analyser) return;
+    if (uiState !== "sleeping" && uiState !== "awake" && uiState !== "hearing") return;
+    if (performance.now() < ignoreUntil) return;
+
+    const level = rms();
+    const threshold = Math.max(0.012, noiseFloor * 3.0);
+    const now = performance.now();
+
+    if (!recording) {
+      if (level > threshold) {
+        aboveCount += 1;
+        if (aboveCount >= 3) {
+          aboveCount = 0;
+          beginUtterance();
+        }
+      } else {
+        aboveCount = 0;
+        if (level < threshold * 0.85) {
+          // Slowly learn the room's noise floor while nobody is talking.
+          noiseFloor = noiseFloor * 0.97 + level * 0.03;
+        }
+      }
+      return;
+    }
+
+    // Currently recording: stop after a comfortable pause (or max length).
+    const silenceLimit = Math.max(0.009, noiseFloor * 2.1);
+    if (level < silenceLimit) {
+      if (!silenceStart) silenceStart = now;
+      if (now - silenceStart >= 850) {
+        endUtterance();
+        return;
+      }
+    } else {
+      silenceStart = 0;
+    }
+    if (now - recStart >= 12000) endUtterance();
+  }
+
+  function pickMimeType() {
+    if (typeof MediaRecorder === "undefined") return "";
+    const candidates = [
+      "audio/webm;codecs=opus",
+      "audio/webm",
+      "audio/ogg;codecs=opus",
+      "audio/mp4",
+    ];
+    for (let i = 0; i < candidates.length; i++) {
+      try {
+        if (MediaRecorder.isTypeSupported(candidates[i])) return candidates[i];
+      } catch (e) { /* ignore */ }
+    }
+    return "";
+  }
+  const preferredMime = pickMimeType();
+
+  function beginUtterance() {
+    if (recording) return;
+    if (typeof MediaRecorder === "undefined") {
+      showError("This browser cannot record audio. Try a recent Chrome, Edge or Firefox.");
+      stopSession();
+      return;
+    }
+    chunks = [];
+    silenceStart = 0;
+    try {
+      const options = { audioBitsPerSecond: 64000 };
+      if (preferredMime) options.mimeType = preferredMime;
+      recorder = new MediaRecorder(stream, options);
+    } catch (err) {
+      try {
+        recorder = new MediaRecorder(stream);
+      } catch (err2) {
+        showError("Microphone recording could not start.");
+        resumeListening();
+        return;
+      }
+    }
+    recorder.ondataavailable = function (event) {
+      if (event.data && event.data.size) chunks.push(event.data);
+    };
+    recorder.onstop = function () {
+      const type = (recorder && recorder.mimeType) || preferredMime || "audio/webm";
+      const blob = new Blob(chunks, { type: type });
+      chunks = [];
+      recorder = null;
+      if (blob.size < 1200) {
+        // A click or a cough — not an utterance.
+        resumeListening();
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = function () {
+        const result = String(reader.result || "");
+        const b64 = result.indexOf(",") >= 0 ? result.slice(result.indexOf(",") + 1) : "";
+        if (!b64) {
+          resumeListening();
+          return;
+        }
+        sendUtterance(b64, type);
+      };
+      reader.onerror = function () { resumeListening(); };
+      reader.readAsDataURL(blob);
+    };
+    try {
+      recorder.start();
+    } catch (err) {
+      showError("Microphone recording could not start.");
+      recorder = null;
+      resumeListening();
+      return;
+    }
+    recording = true;
+    recStart = performance.now();
+    setState("hearing");
+  }
+
+  function endUtterance() {
+    if (!recording) return;
+    recording = false;
+    silenceStart = 0;
+    const active = recorder;
+    if (active && active.state !== "inactive") {
+      try { active.stop(); } catch (err) { resumeListening(); return; }
+    } else {
+      resumeListening();
+      return;
+    }
+    if (uiState !== "thinking") {
+      uiState = "thinking";
+      shell.dataset.state = "thinking";
+      $("orbIcon").textContent = STATE.thinking.icon;
+      $("statusTitle").textContent = STATE.thinking.title;
+      $("statusSub").textContent = STATE.thinking.sub;
+      stateChip.textContent = STATE.thinking.chip;
+      resize();
+    }
+  }
+
+  function sendUtterance(b64, mime) {
+    seq = Math.max(seq + 1, Date.now());
+    hideError();
+    clearReplayOnly();
+    setState("thinking");
+    sendValue({ kind: "utterance", seq: seq, audio: b64, mime: mime || "audio/webm" });
+  }
+  function clearReplayOnly() {
+    pendingAudioUrl = null;
+    replayBtn.classList.add("hidden");
+  }
+
+  // ------------------------------------------------------------- start / stop
+  async function startSession() {
+    if (started) return;
+    hideError();
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      showError("Microphone access is unavailable here. Open the app via localhost or HTTPS in a modern browser.");
+      return;
+    }
+    startBtn.disabled = true;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+    } catch (err) {
+      startBtn.disabled = false;
+      const name = (err && err.name) || "";
+      if (name === "NotAllowedError" || name === "SecurityError") {
+        showError("Microphone permission was blocked. Allow microphone access for this page in your browser, then press Start Buddy again.");
+      } else if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+        showError("No microphone was found. Connect a microphone and press Start Buddy again.");
+      } else {
+        showError("Could not open the microphone (" + (name || "unknown error") + ").");
+      }
+      return;
+    }
+    startBtn.disabled = false;
+
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      audioCtx = new Ctx();
+      if (audioCtx.state === "suspended") await audioCtx.resume();
+      const source = audioCtx.createMediaStreamSource(stream);
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 2048;
+      analyser.smoothingTimeConstant = 0.35;
+      source.connect(analyser);
+      timeData = new Float32Array(analyser.fftSize);
+    } catch (err) {
+      showError("Audio processing could not start in this browser.");
+      if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
+      stream = null;
+      return;
+    }
+
+    started = true;
+    recording = false;
+    aboveCount = 0;
+    noiseFloor = 0.006;
+    ignoreUntil = performance.now() + 350;
+    monitorTimer = window.setInterval(tick, 50);
+    setState(awake ? "awake" : "sleeping");
+  }
+
+  function stopSession() {
+    started = false;
+    if (monitorTimer) window.clearInterval(monitorTimer);
+    monitorTimer = null;
+    if (recorder && recorder.state !== "inactive") {
+      recorder.onstop = null;
+      try { recorder.stop(); } catch (e) { /* ignore */ }
+    }
+    recorder = null;
+    recording = false;
+    chunks = [];
+    if (currentAudio) {
+      try { currentAudio.pause(); } catch (e) { /* ignore */ }
+      currentAudio = null;
+    }
+    if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
+    stream = null;
+    if (audioCtx) {
+      try { audioCtx.close(); } catch (e) { /* ignore */ }
+      audioCtx = null;
+    }
+    analyser = null;
+    timeData = null;
+    hideReplay();
+    setState("idle");
+  }
+
+  startBtn.addEventListener("click", startSession);
+  stopBtn.addEventListener("click", stopSession);
+  replayBtn.addEventListener("click", function () {
+    if (!pendingAudioUrl) return;
+    const url = pendingAudioUrl;
+    hideReplay();
+    playReplyAudio(url);
+  });
+
+  // ------------------------------------------------------- streamlit messages
+  window.addEventListener("message", function (event) {
+    const data = event.data;
+    if (!data || data.type !== "streamlit:render") return;
+    const args = data.args || {};
+
+    shell.dataset.theme = args.theme === "light" ? "light" : "dark";
+    awake = !!args.awake;
+    brandName.textContent = args.name || "Buddy";
+    aiChip.textContent = args.can_use_ai === false ? "Built-in skills only" : "AI chat enabled";
+    aiChip.title = args.can_use_ai === false
+      ? "AI mode is off for this account — built-in skills still work."
+      : "Free-form questions are answered by your configured AI provider.";
+    renderWakeWords(args.wake_words);
+    renderRecent(args.history || []);
+    renderOptions(args);
+
+    const reply = args.reply;
+    if (!initialized) {
+      initialized = true;
+      if (reply && reply.id) lastReplyId = reply.id;
+      if (reply && reply.text && reply.intent !== "ignored" && !reply.error) {
+        // Returning to the page: show the latest answer without replaying audio.
+        showExchange(reply);
+      }
+    } else if (reply && reply.id && reply.id > lastReplyId) {
+      lastReplyId = reply.id;
+      handleReply(reply);
+    }
+
+    if (started && (uiState === "sleeping" || uiState === "awake")) {
+      setState(awake ? "awake" : "sleeping");
+    }
+    resize();
+  });
+
+  // Test/diagnostic hooks: feed an utterance / options like the microphone path.
+  window.__buddyTestUtterance = function (b64, mime) {
+    if (!b64) return false;
+    if (!started) {
+      started = true;
+      stopBtn.classList.remove("hidden");
+    }
+    sendUtterance(b64, mime || "audio/wav");
+    return true;
+  };
+  window.__buddyTestSetOptions = function (provider, model, mode) {
+    if (provider && providers.some(function (item) { return item.id === provider; })) {
+      selectedProvider = provider;
+      providerSelect.value = provider;
+      populateModels(model || "");
+    } else if (model && currentModels().indexOf(model) >= 0) {
+      selectedModel = model;
+      modelSelect.value = model;
+    }
+    if (typeof mode === "boolean") {
+      docMode = mode;
+      updateModeUi();
+    }
+    sendSettings();
+    return { provider: selectedProvider, model: selectedModel, doc_mode: docMode };
+  };
+
+  // -------------------------------------------------------------------- boot
+  setState("idle");
+  if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(resize).observe(shell);
+  }
+  window.addEventListener("load", resize);
+  resize();
+  post("streamlit:componentReady", { apiVersion: 1 });
+})();
+</script>
+</body>
+</html>

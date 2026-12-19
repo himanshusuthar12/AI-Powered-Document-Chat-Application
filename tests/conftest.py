@@ -9,9 +9,17 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.core.database import Base, get_db
+from app.core.ratelimit import limiter
 from app.core.security import hash_password
 from app.main import app
 from app.models import User
+
+
+@pytest.fixture(autouse=True)
+def reset_rate_limits():
+    """Keep per-test login/API counters isolated across the suite."""
+    limiter.reset()
+    yield
 
 
 @pytest.fixture
