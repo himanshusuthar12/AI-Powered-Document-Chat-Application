@@ -21,10 +21,11 @@ Streamlit client with browser-persisted sessions.
 8. [API reference](#api-reference)
 9. [Role-based access control](#role-based-access-control)
 10. [Speech services (STT / TTS)](#speech-services-stt--tts)
-11. [Vector database (Qdrant)](#vector-database-qdrant)
-12. [Production checklist](#production-checklist)
-13. [Testing & code quality](#testing--code-quality)
-14. [Troubleshooting](#troubleshooting)
+11. [Buddy personal assistant](#buddy-personal-assistant)
+12. [Vector database (Qdrant)](#vector-database-qdrant)
+13. [Production checklist](#production-checklist)
+14. [Testing & code quality](#testing--code-quality)
+15. [Troubleshooting](#troubleshooting)
 
 ---
 
@@ -37,6 +38,7 @@ Streamlit client with browser-persisted sessions.
 | **Providers** | OpenAI, Anthropic, Google Gemini, and a free **local retrieval** mode (no LLM needed) |
 | **Speech-to-text** | OpenAI Whisper API, or free offline **faster-whisper** (int8, CPU-optimized) |
 | **Text-to-speech** | OpenAI TTS, ElevenLabs turbo, or free offline Hugging Face MMS-VITS |
+| **Buddy assistant** | Hands-free, voice-only wake-word assistant: listens, detects speech, speaks replies aloud (time/date, Wikipedia, calculator, websites, jokes + optional AI chat) |
 | **RBAC** | Admins see/manage everything; users see only their own documents; per-account AI-mode switch |
 | **Auth** | Argon2 password hashing, JWT access/refresh cookies with rotation & reuse detection, session list, revoke-all |
 | **UI** | Streamlit client: dark/light themes, ChatGPT-style composer, browser-persisted login across refresh |
@@ -70,6 +72,9 @@ flowchart LR
    analytics console.
 5. Speech endpoints convert microphone input → text (STT) and answers → audio (TTS)
    using the same hybrid provider resolution.
+6. The **Buddy** assistant runs its built-in skills locally on the server (time,
+   Wikipedia, calculator, website launcher) and falls back to the configured LLM
+   provider for free-form questions when the account has AI mode enabled.
 
 ---
 
@@ -90,7 +95,11 @@ AI-Powered Document Chat Application/   ← MAIN directory: everything lives her
 │   │   ├── vectorstore.py      # Qdrant client, dynamic collection, RBAC filters
 │   │   ├── chat.py             # answer pipeline (retrieval → LLM or local)
 │   │   ├── providers.py        # provider registry & availability
-│   │   └── speech.py           # hybrid STT/TTS engine
+│   │   ├── speech.py           # hybrid STT/TTS engine
+│   │   └── buddy.py            # Buddy assistant: wake word, built-in skills, AI fallback
+│   ├── ui/
+│   │   └── buddy_widget/
+│   │       └── index.html      # voice-only Buddy widget (mic, VAD, orb, captions, audio playback)
 │   └── main.py                 # FastAPI app, lifespan (backfill + speech warmup)
 ├── streamlit_app.py            # the Streamlit client
 ├── tests/                      # pytest suite
@@ -218,8 +227,15 @@ On startup the backend:
 - **Chat** — ChatGPT-style composer. The `＋` popover selects provider, model and
   document scope, plus a `🎙` recorder to ask by voice (transcribed first) and a
   *Speak answers* toggle that reads each reply aloud.
-- **Voice** — a dedicated lab page: record or upload audio → text, and convert any
-  text → audio with the engine of your choice (timings shown per conversion).
+- **Buddy** — a hands-free, **voice-only** personal assistant page (no text box).
+  Press *Start Buddy* once and allow the microphone: a glowing voice orb shows
+  its state, speech is detected automatically (voice activity detection), and
+  every reply is spoken back aloud. Say **“Hey Buddy”** to wake it — it activates
+  and answers the same sentence; while awake no wake word is needed. Say
+  **“go to sleep”** / **“goodbye”** to dismiss it. Live captions and recent
+  exchanges are shown for accessibility, website actions appear as link buttons,
+  and the `＋` composer is not needed. Built-in skills: time/date, Wikipedia,
+  calculator, opening websites, web search, jokes, help and AI chat.
 - **Documents** — upload, process, re-process, delete. Admins can switch between
   *My documents* and *All users' documents* (owner column shown).
 - **History & cost** (admin) — all exchanges with provider, tokens and cost,
@@ -253,6 +269,8 @@ All endpoints are prefixed with `/api` and (except auth) require the auth cookie
 | GET | `/speech/providers` | any | Resolved STT/TTS providers |
 | POST | `/speech/transcribe` | any | Audio file → text (multipart `file`, `provider` form field) |
 | POST | `/speech/tts` | any | Text → audio bytes (`{text, provider}` JSON) |
+| GET | `/buddy/status` | any | Buddy wake words, skills and `can_use_ai` flag |
+| POST | `/buddy/message` | any | One Buddy utterance (`{message, awake}`) → reply, new awake state, action |
 | GET | `/health/live` · `/health/ready` | public | Liveness / readiness |
 
 Interactive docs: **`http://127.0.0.1:8002/api/docs`**.
@@ -267,6 +285,7 @@ Interactive docs: **`http://127.0.0.1:8002/api/docs`**.
 | Chat search scope | Own documents only | My documents / All users / Specific user (`owner_ids`) |
 | LLM providers | Only if `can_use_ai` — otherwise **local retrieval only** | All configured providers |
 | Speech providers | Forced to the **free local** models | Auto/OpenAI/ElevenLabs/free |
+| Buddy assistant | All built-in skills; AI chat only if `can_use_ai` | Built-in skills + AI chat |
 | User management, analytics | — | ✔ |
 
 Enforcement is layered: the UI hides options, the API validates, and Qdrant
@@ -313,6 +332,76 @@ curl -X POST http://127.0.0.1:8002/api/speech/tts \
   -d '{"text": "Quarterly revenue grew by fifteen percent.", "provider": "auto"}' \
   --output answer.wav
 ```
+
+---
+
+## Buddy personal assistant
+
+Buddy is a wake-word activated personal AI assistant built into the app
+(`app/services/buddy.py`, `app/api/buddy.py`, **Buddy** page in the Streamlit UI).
+The wake/asleep state is kept per UI session and updated by every reply, so the
+assistant and UI always stay in sync.
+
+**Wake word** — Buddy sleeps until an utterance contains **“Hey Buddy”** (also
+`hi buddy`, `hello buddy`, `ok buddy`, or `buddy` alone). The wake word can be
+combined with a request in the same turn: *“Hey Buddy, what time is it?”*
+activates Buddy and answers immediately. While awake, messages need no wake
+word. Say **“go to sleep”**, **“sleep”**, **“goodbye”**, **“bye”** or **“stop”**
+to dismiss Buddy again. Messages sent while asleep are ignored (the UI shows a
+hint, and `intent` is `"ignored"`).
+
+| Skill | Example | Output |
+|---|---|---|
+| Time & date | `Hey Buddy, what time is it?` · `what's the date?` | Local time / date |
+| Wikipedia | `Hey Buddy, wikipedia Python` · `search Wikipedia for black holes` | 2-sentence summary + article link |
+| Calculator | `Hey Buddy, calculate 12 * (7 + 3)` · `15% of 200` | Safe AST-evaluated answer (no `eval`) |
+| Open websites | `Hey Buddy, open YouTube` · `open github.com` | One-click link button (unknown sites → Google search) |
+| Web search | `search for today's weather` | Google search link button |
+| Small talk | `hello`, `who are you`, `help`, `tell me a joke`, `thanks` | Friendly reply / help menu |
+| AI chat | `Hey Buddy, write a poem about clouds` | Configured LLM provider (only if `can_use_ai`) |
+
+**AI fallback & RBAC** — Built-in skills are deterministic, need no API key and
+work for every account, including accounts with AI mode disabled. Unknown
+questions go to the best configured LLM provider (same registry as document chat,
+ordered by the default provider) only when `can_use_ai=true`; if the provider
+fails or no key is configured, Buddy replies with a built-in-skills suggestion.
+AI-disabled accounts never reach an external LLM through Buddy.
+
+**Voice-only interface** — the Buddy page renders a custom Streamlit voice
+widget (`app/ui/buddy_widget/index.html`, self-contained HTML/CSS/JS, no external
+CDN). It captures the microphone with the browser's Web Audio + MediaRecorder
+APIs and detects speech locally (RMS threshold with an adaptive noise floor and
+an 850 ms pause detector). Each detected utterance is sent to the Streamlit
+backend, which runs **STT → Buddy → TTS** through the hybrid speech API, and the
+resulting audio is sent back to the widget and played automatically. There is
+no text input on this page: the orb, captions and recent-list are display-only.
+
+| Orb state | Meaning |
+|---|---|
+| 🌙 Sleeping | Microphone is on, listening for the wake word; ambient speech is ignored silently |
+| 🎙 Awake | Buddy is listening — speak normally without the wake word |
+| 🎙 Hearing you… | Recording your sentence; stops automatically when you pause |
+| ✨ Thinking… | Transcribing, thinking and synthesizing the spoken answer |
+| 🔊 Speaking… | Playing Buddy's voice reply; listening resumes when it finishes |
+
+The Start button is required once because browsers only allow microphone access
+after a user gesture; microphone capture needs `localhost`/`127.0.0.1` or HTTPS
+(Chrome, Edge, Firefox or Safari). The main app's browser already grants the
+component iframe microphone access; if you use an embedded preview pane that
+blocks microphone permissions, open `http://127.0.0.1:8501` in a regular browser
+window instead.
+
+```bash
+curl -X POST http://127.0.0.1:8002/api/buddy/message \
+  -H "Content-Type: application/json" -b cookies.txt \
+  -d '{"message": "Hey Buddy, what time is it?", "awake": false}'
+```
+
+Response fields: `reply`, `intent` (`wake`, `sleep`, `ignored`, `time`, `date`,
+`datetime`, `wikipedia`, `calculate`, `open_url`, `search`, `greeting`,
+`identity`, `help`, `joke`, `thanks`, `chat`, `unknown`), `activated`, `awake`,
+`sleeping`, `action` (`{type, url, label}` for links), `provider`, `model`,
+`seconds`.
 
 ---
 

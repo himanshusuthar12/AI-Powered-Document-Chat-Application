@@ -242,3 +242,33 @@ class SpeechProvidersOut(BaseModel):
     can_use_ai: bool
     stt: dict[str, Any]
     tts: dict[str, Any]
+
+
+class BuddyRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=2000)
+    awake: bool = False
+
+
+class BuddyAction(BaseModel):
+    type: str
+    url: str
+    label: str
+
+
+class BuddyOut(BaseModel):
+    reply: str
+    intent: str
+    activated: bool
+    awake: bool
+    sleeping: bool
+    action: BuddyAction | None = None
+    provider: str
+    model: str
+    seconds: float
+
+
+class BuddyStatusOut(BaseModel):
+    name: str
+    wake_words: list[str]
+    skills: list[str]
+    can_use_ai: bool

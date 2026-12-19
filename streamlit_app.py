@@ -16,6 +16,8 @@ then ``http://127.0.0.1:8000``.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import contextlib
 import hashlib
 import threading
@@ -280,6 +282,17 @@ class ApiClient:
             raise ValueError(self.detail(response))
         mime = response.headers.get("Content-Type", "audio/wav").split(";")[0]
         return response.content, mime
+
+    def buddy_status(self) -> dict:
+        return self.get("/buddy/status").json()
+
+    def buddy_message(self, message: str, awake: bool = False) -> dict:
+        response = self.post(
+            "/buddy/message", json={"message": message, "awake": awake}
+        )
+        if not response.ok:
+            raise ValueError(self.detail(response))
+        return response.json()
 
     def history(self, page: int, page_size: int, filters: dict) -> dict:
         return self.get(
@@ -572,6 +585,10 @@ def init_state() -> None:
         "model_name": None,
         "doc_scope": [],
         "page_size": 25,
+        "buddy_messages": [],
+        "buddy_awake": False,
+        "buddy_last_reply": None,
+        "buddy_event_seq": None,
     }
     for key, value in defaults.items():
         st.session_state.setdefault(key, value)
@@ -582,6 +599,10 @@ def sign_out() -> None:
         st.session_state.client.logout()
     st.session_state.user = None
     st.session_state.messages = []
+    st.session_state.buddy_messages = []
+    st.session_state.buddy_awake = False
+    st.session_state.buddy_last_reply = None
+    st.session_state.buddy_event_seq = None
     st.session_state.auth_tokens = "clear"
     st.rerun()
 
@@ -589,6 +610,10 @@ def sign_out() -> None:
 def force_login(message: str) -> None:
     st.session_state.user = None
     st.session_state.messages = []
+    st.session_state.buddy_messages = []
+    st.session_state.buddy_awake = False
+    st.session_state.buddy_last_reply = None
+    st.session_state.buddy_event_seq = None
     st.session_state.auth_tokens = "clear"
     if message:
         st.warning(message)
@@ -1096,109 +1121,188 @@ def documents_page() -> None:
 
 
 # --------------------------------------------------------------------------
-# Voice lab page (speech-to-text and text-to-speech)
+# Buddy - AI Assistant page (hands-free, voice-only)
 # --------------------------------------------------------------------------
 
+_BUDDY_WIDGET_DIR = Path(__file__).resolve().parent / "app" / "ui" / "buddy_widget"
+_buddy_voice_component = components.declare_component(
+    "buddy_voice", path=str(_BUDDY_WIDGET_DIR)
+)
 
-def voice_page() -> None:
-    client: ApiClient = st.session_state.client
-    st.subheader("Voice lab")
+BUDDY_PROVIDER_LABELS = {
+    "builtin": "Built-in skill",
+    "local": "Local retrieval",
+    "openai": "OpenAI",
+    "anthropic": "Anthropic Claude",
+    "google": "Google Gemini",
+}
+_BUDDY_AUDIO_EXTENSIONS = {
+    "audio/webm": "webm",
+    "audio/ogg": "ogg",
+    "audio/wav": "wav",
+    "audio/wave": "wav",
+    "audio/x-wav": "wav",
+    "audio/mp4": "m4a",
+    "audio/mpeg": "mp3",
+}
+
+
+def _buddy_audio_extension(mime: str) -> str:
+    base = (mime or "").split(";")[0].strip().lower()
+    return _BUDDY_AUDIO_EXTENSIONS.get(base, "webm")
+
+
+def _buddy_error_reply(seq: int, message: str) -> dict[str, Any]:
+    return {
+        "id": seq,
+        "transcript": "",
+        "text": "",
+        "audio": None,
+        "audio_error": None,
+        "intent": "error",
+        "action": None,
+        "meta": "",
+        "error": message,
+    }
+
+
+def _buddy_voice_turn(client: ApiClient, event: dict[str, Any]) -> None:
+    """Run one recorded utterance through STT → Buddy → TTS.
+
+    The result is stored in ``session_state.buddy_last_reply``; the voice
+    widget receives it as a render argument and speaks it automatically.
+    """
+    try:
+        seq = int(event.get("seq") or 0)
+    except (TypeError, ValueError):
+        seq = 0
 
     try:
-        info = client.speech_providers()
+        audio_bytes = base64.b64decode(str(event.get("audio") or ""))
+    except (ValueError, binascii.Error):
+        audio_bytes = b""
+
+    if not audio_bytes:
+        st.session_state.buddy_last_reply = _buddy_error_reply(
+            seq, "I didn't receive any audio — please try again."
+        )
+        return
+
+    filename = f"voice.{_buddy_audio_extension(str(event.get('mime') or ''))}"
+    try:
+        transcription = client.transcribe(audio_bytes, filename, "auto")
+    except ValueError as exc:
+        st.session_state.buddy_last_reply = _buddy_error_reply(
+            seq, f"Speech recognition failed: {exc}"
+        )
+        return
+    except requests.RequestException:
+        st.session_state.buddy_last_reply = _buddy_error_reply(
+            seq, "Could not reach the API — is the backend running?"
+        )
+        return
+
+    transcript = " ".join(str(transcription.get("text") or "").split())
+    if not transcript:
+        st.session_state.buddy_last_reply = _buddy_error_reply(
+            seq,
+            "I couldn't make out any words — try speaking a little closer to "
+            "the microphone.",
+        )
+        return
+
+    try:
+        result = client.buddy_message(
+            transcript, awake=bool(st.session_state.get("buddy_awake"))
+        )
+    except ValueError as exc:
+        st.session_state.buddy_last_reply = _buddy_error_reply(seq, str(exc))
+        return
+    except requests.RequestException:
+        st.session_state.buddy_last_reply = _buddy_error_reply(
+            seq, "Could not reach the API — is the backend running?"
+        )
+        return
+
+    st.session_state.buddy_awake = bool(result["awake"])
+    if result["intent"] == "ignored":
+        st.session_state.buddy_last_reply = {
+            "id": seq,
+            "transcript": transcript,
+            "text": "",
+            "audio": None,
+            "audio_error": None,
+            "intent": "ignored",
+            "action": None,
+            "meta": "asleep · wake word needed",
+            "error": None,
+        }
+        return
+
+    provider_label = BUDDY_PROVIDER_LABELS.get(result["provider"], result["provider"])
+    meta = f"{provider_label} · {result['model']} · {result['seconds']:.2f}s"
+    if result["intent"] == "wake":
+        meta = f"woken up · {meta}"
+    elif result["intent"] == "sleep":
+        meta = f"went to sleep · {meta}"
+
+    reply: dict[str, Any] = {
+        "id": seq,
+        "transcript": transcript,
+        "text": result["reply"],
+        "audio": None,
+        "audio_error": None,
+        "intent": result["intent"],
+        "action": result.get("action"),
+        "meta": meta,
+        "error": None,
+    }
+    if result["reply"]:
+        try:
+            audio, mime = client.tts(result["reply"], "auto")
+            encoded = base64.b64encode(audio).decode("ascii")
+            reply["audio"] = f"data:{mime};base64,{encoded}"
+        except (ValueError, requests.RequestException) as exc:
+            reply["audio_error"] = str(exc)
+    st.session_state.buddy_last_reply = reply
+
+    history: list[dict[str, Any]] = st.session_state.buddy_messages
+    history.append({"role": "user", "text": transcript})
+    history.append({"role": "assistant", "text": result["reply"], "meta": meta})
+    del history[:-8]  # keep the last four exchanges for the recent list
+
+
+def buddy_page() -> None:
+    client: ApiClient = st.session_state.client
+
+    try:
+        info = client.buddy_status()
     except (PermissionError, requests.RequestException) as exc:
         handle_api_failure(exc)
         return
 
-    stt, tts = info["stt"], info["tts"]
-    st.caption(
-        f"Auto-resolved — speech→text: **{stt['resolved']}** · "
-        f"text→speech: **{tts['resolved']}**"
+    st.subheader("Buddy- AI Assistant")
+
+    # A single voice widget owns the microphone, wake-word listening,
+    # captions and spoken replies — there is deliberately no text input.
+    event = _buddy_voice_component(
+        key="buddy_voice",
+        name=info.get("name", "Buddy"),
+        awake=bool(st.session_state.get("buddy_awake")),
+        theme=st.session_state.get("theme", "dark"),
+        can_use_ai=bool(info.get("can_use_ai")),
+        wake_words=info.get("wake_words", []),
+        reply=st.session_state.get("buddy_last_reply"),
+        history=st.session_state.get("buddy_messages", []),
+        default=None,
     )
 
-    stt_tab, tts_tab = st.tabs(["🎙 Speech → Text", "🔊 Text → Speech"])
-
-    with stt_tab:
-        stt_options = ["Auto"]
-        stt_map = {"Auto": "auto"}
-        if stt.get("openai") and info.get("can_use_ai"):
-            stt_options.append("OpenAI Whisper")
-            stt_map["OpenAI Whisper"] = "openai"
-        stt_options.append(f"Free (local Whisper · {stt['free_model']})")
-        stt_map[stt_options[-1]] = "free"
-        stt_choice = st.selectbox("Engine", stt_options, key="stt_engine")
-
-        recorded = st.audio_input("Record from your microphone", key="lab_mic")
-        uploaded = st.file_uploader(
-            "…or upload an audio file (wav/mp3/m4a/ogg)",
-            type=["wav", "mp3", "m4a", "ogg", "webm"],
-            key="lab_audio_file",
-        )
-        audio_file = recorded or uploaded
-        if st.button("Transcribe", type="primary", disabled=audio_file is None):
-            data = recorded.getvalue() if recorded else uploaded.getvalue()
-            name = (
-                recorded.name
-                if recorded
-                else (uploaded.name if uploaded else "audio.wav")
-            )
-            with st.spinner("Transcribing…"):
-                try:
-                    result = client.transcribe(data, name, stt_map[stt_choice])
-                except ValueError as exc:
-                    st.error(str(exc))
-                except (PermissionError, requests.RequestException) as exc:
-                    handle_api_failure(exc)
-                else:
-                    st.success(
-                        f"{result['provider']} · {result['model']} · "
-                        f"{result['seconds']}s"
-                    )
-                    st.text_area(
-                        "Transcript",
-                        value=result["text"],
-                        height=160,
-                        key="stt_result",
-                    )
-
-    with tts_tab:
-        tts_options = ["Auto"]
-        tts_map = {"Auto": "auto"}
-        if tts.get("openai") and info.get("can_use_ai"):
-            tts_options.append("OpenAI")
-            tts_map["OpenAI"] = "openai"
-        if tts.get("elevenlabs") and info.get("can_use_ai"):
-            tts_options.append("ElevenLabs")
-            tts_map["ElevenLabs"] = "elevenlabs"
-        tts_options.append(f"Free (offline · {tts['free_model']})")
-        tts_map[tts_options[-1]] = "free"
-        tts_choice = st.selectbox("Engine", tts_options, key="tts_engine")
-
-        text = st.text_area(
-            "Text to speak",
-            value="",
-            max_chars=4000,
-            height=140,
-            key="tts_text",
-        )
-        if st.button("Generate audio", type="primary", disabled=not text.strip()):
-            with st.spinner("Synthesizing…"):
-                try:
-                    audio_bytes, mime = client.tts(text.strip(), tts_map[tts_choice])
-                except ValueError as exc:
-                    st.error(str(exc))
-                except (PermissionError, requests.RequestException) as exc:
-                    handle_api_failure(exc)
-                else:
-                    provider_used = None
-                    if tts_choice == "Auto":
-                        # The resolved provider is echoed by the backend.
-                        provider_used = tts["resolved"]
-                    st.caption(
-                        f"Engine: {provider_used or tts_choice.lower()} · "
-                        f"{len(audio_bytes) / 1024:.0f} KB"
-                    )
-                    st.audio(audio_bytes, format=mime)
+    if isinstance(event, dict) and event.get("kind") == "utterance":
+        seq = event.get("seq")
+        if seq != st.session_state.get("buddy_event_seq"):
+            st.session_state.buddy_event_seq = seq
+            _buddy_voice_turn(client, event)
+            st.rerun()
 
 
 # --------------------------------------------------------------------------
@@ -1468,7 +1572,7 @@ def sidebar(client: ApiClient) -> None:
         st.divider()
         nav_home = st.radio(
             "Workspace",
-            ["Chat", "Documents", "Voice"]
+            ["Chat", "Buddy", "Documents"]
             + (["History & cost", "Users"] if user["role"] == "admin" else []),
             label_visibility="collapsed",
         )
@@ -1535,8 +1639,8 @@ def workspace() -> None:
     nav = st.session_state.get("nav", "Chat")
     page_map = {
         "Chat": chat_page,
+        "Buddy": buddy_page,
         "Documents": documents_page,
-        "Voice": voice_page,
         "History & cost": history_page,
         "Users": users_page,
     }
