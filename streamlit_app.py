@@ -20,6 +20,7 @@ import base64
 import binascii
 import contextlib
 import hashlib
+import html
 import threading
 import time
 from pathlib import Path
@@ -175,7 +176,25 @@ class ApiClient:
 
     # -- typed helpers -----------------------------------------------------
 
+    def _token(self, name: str) -> str:
+        """Read a token without tripping over duplicate cookie domains/paths."""
+        value = ""
+        for cookie in self.http.cookies:
+            if cookie.name == name and cookie.value:
+                value = cookie.value
+        return value
+
+    def _clear_tokens(self) -> None:
+        for cookie in list(self.http.cookies):
+            if cookie.name in {"access_token", "refresh_token"}:
+                with contextlib.suppress(KeyError):
+                    self.http.cookies.clear(cookie.domain, cookie.path, cookie.name)
+
     def login(self, email: str, password: str) -> dict:
+        # A fresh login replaces any cookies left over from an earlier session
+        # in this browser tab; otherwise duplicate ``access_token`` cookies
+        # would make the jar raise CookieConflictError on the next read.
+        self._clear_tokens()
         response = self.post(
             "/auth/login",
             json={"email": email, "password": password},
@@ -187,10 +206,7 @@ class ApiClient:
 
     def token_cookies(self) -> tuple[str, str]:
         """The access/refresh tokens currently held by the cookie jar."""
-        return (
-            self.http.cookies.get("access_token") or "",
-            self.http.cookies.get("refresh_token") or "",
-        )
+        return self._token("access_token"), self._token("refresh_token")
 
     def set_token_cookies(self, access: str, refresh: str) -> None:
         """Reinstall tokens (used when restoring a session after a reload).
@@ -198,6 +214,7 @@ class ApiClient:
         The refresh token is scoped to ``/api/auth`` exactly like the backend
         sets it, so it is only sent to the refresh endpoint.
         """
+        self._clear_tokens()
         if access:
             self.http.cookies.set("access_token", access, path="/")
         if refresh:
@@ -389,144 +406,531 @@ class ApiClient:
 
 THEME_VARIABLES = {
     "dark": {
-        "bg": "#0b0f1a",
-        "sidebar": "#0f1524",
-        "border": "#232b40",
-        "card": "#131a2a",
-        "card_hover": "#182032",
-        "text": "#e7eaf3",
-        "muted": "#8b96b3",
-        "accent": "#4c8dff",
-        "accent_text": "#ffffff",
-        "input": "#10182a",
-        "chip": "#1a2338",
+        "bg": "#07080D",
+        "bg_soft": "#0B0D14",
+        "sidebar": "rgba(11, 13, 20, 0.96)",
+        "border": "rgba(255, 255, 255, 0.08)",
+        "border_strong": "rgba(255, 255, 255, 0.14)",
+        "card": "rgba(16, 19, 30, 0.68)",
+        "card_hover": "rgba(23, 27, 42, 0.82)",
+        "text": "#E2E8F0",
+        "muted": "#94A3B8",
+        "accent": "#6366F1",
+        "accent2": "#8B5CF6",
+        "accent_text": "#FFFFFF",
+        "input": "#0B0D14",
+        "chip": "rgba(255, 255, 255, 0.04)",
+        "grid": "rgba(255, 255, 255, 0.018)",
+        "ambient1": "rgba(99, 102, 241, 0.10)",
+        "ambient2": "rgba(139, 92, 246, 0.09)",
+        "glow": "rgba(99, 102, 241, 0.35)",
+        "shadow": "rgba(0, 0, 0, 0.45)",
     },
     "light": {
-        "bg": "#f5f7fb",
-        "sidebar": "#ffffff",
-        "border": "#dfe4ee",
-        "card": "#ffffff",
-        "card_hover": "#f0f3fa",
-        "text": "#182033",
-        "muted": "#5d6a85",
-        "accent": "#2f6bff",
-        "accent_text": "#ffffff",
-        "input": "#ffffff",
-        "chip": "#eef2fa",
+        "bg": "#F5F7FB",
+        "bg_soft": "#FFFFFF",
+        "sidebar": "rgba(255, 255, 255, 0.96)",
+        "border": "rgba(15, 23, 42, 0.10)",
+        "border_strong": "rgba(15, 23, 42, 0.18)",
+        "card": "rgba(255, 255, 255, 0.86)",
+        "card_hover": "#F1F5F9",
+        "text": "#0F172A",
+        "muted": "#64748B",
+        "accent": "#4F46E5",
+        "accent2": "#7C3AED",
+        "accent_text": "#FFFFFF",
+        "input": "#FFFFFF",
+        "chip": "rgba(15, 23, 42, 0.04)",
+        "grid": "rgba(15, 23, 42, 0.035)",
+        "ambient1": "rgba(99, 102, 241, 0.10)",
+        "ambient2": "rgba(139, 92, 246, 0.08)",
+        "glow": "rgba(79, 70, 229, 0.22)",
+        "shadow": "rgba(15, 23, 42, 0.12)",
     },
 }
 
 THEME_CSS_TEMPLATE = """
 <style>
-    /* app frame */
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+
+    /* ---------------------------------------------------------------- frame */
     .stApp {
-        background-color: {bg}; color: {text};
-        --primary-color: {accent}; --primary: {accent};
-        --text-color: {text}; --background-color: {bg};
+        background-color: {bg};
+        background-image:
+            radial-gradient(circle at 18% 0%, {ambient1} 0%, transparent 45%),
+            radial-gradient(circle at 82% 8%, {ambient2} 0%, transparent 42%),
+            linear-gradient({grid} 1px, transparent 1px),
+            linear-gradient(90deg, {grid} 1px, transparent 1px);
+        background-size: 100% 100%, 100% 100%, 40px 40px, 40px 40px;
+        background-attachment: fixed;
+        color: {text};
+        --primary-color: {accent};
+        --primary: {accent};
+        --text-color: {text};
+        --background-color: {bg};
     }
-    [data-testid="stHeader"] { background-color: {bg} !important; }
-    .stApp .block-container { max-width: 1200px; padding-top: 2rem; }
+    html, body, .stApp, .stApp * {
+        font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+    }
+    /* Keep Streamlit's own Material icon glyphs working despite the global font. */
+    [data-testid="stIconMaterial"] {
+        font-family: 'Material Symbols Rounded' !important;
+    }
+    code, pre, kbd, .dca-mono, .dca-card-value {
+        font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    [data-testid="stHeader"] { background: transparent; }
+    [data-testid="stToolbar"] { background: transparent; }
+    [data-testid="stAppDeployButton"], [data-testid="stStatusWidget"],
+    #MainMenu, footer { display: none !important; }
+    .stApp .block-container, .stMainBlockContainer {
+        max-width: 1240px;
+        padding-top: 3.6rem;
+        padding-bottom: 7.5rem;
+    }
 
-    /* sidebar */
+    /* ---------------------------------------------------------------- sidebar */
     section[data-testid="stSidebar"] {
-        background-color: {sidebar};
+        background: {sidebar};
         border-right: 1px solid {border};
+        backdrop-filter: blur(18px);
+        -webkit-backdrop-filter: blur(18px);
     }
+    section[data-testid="stSidebar"] > div { background: transparent; }
+    section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] {
+        padding: 1rem 0.9rem 1.4rem;
+    }
+    section[data-testid="stSidebar"] hr { border-color: {border}; margin: 0.75rem 0; }
     section[data-testid="stSidebar"] * { color: {text}; }
-    section[data-testid="stSidebar"] hr {
-        border-color: {border}; margin: 0.6rem 0;
+    section[data-testid="stSidebar"] .stCaption, section[data-testid="stSidebar"] [data-testid="stCaptionContainer"] p {
+        color: {muted} !important;
     }
-    section[data-testid="stSidebar"] .stRadio label {
-        padding: 6px 10px; border-radius: 8px;
-    }
-    section[data-testid="stSidebar"] .stRadio label:hover { background: {chip}; }
 
-    /* typography */
-    h1, h2, h3, h4 { color: {text} !important; font-weight: 600; }
+    .dca-brand {
+        display: flex; align-items: center; gap: 12px;
+        padding: 4px 2px 12px;
+    }
+    .dca-brand-logo {
+        width: 38px; height: 38px; border-radius: 12px;
+        display: grid; place-items: center; flex: 0 0 auto;
+        font-size: 1.05rem; color: #fff;
+        background: linear-gradient(135deg, {accent}, {accent2});
+        box-shadow: 0 8px 24px {glow};
+    }
+    .dca-brand-name {
+        font-size: 0.98rem; font-weight: 650; letter-spacing: -0.01em;
+        color: {text}; line-height: 1.2;
+    }
+    .dca-brand-sub {
+        font-size: 0.68rem; color: {muted};
+        font-family: 'JetBrains Mono', monospace; letter-spacing: 0.02em;
+    }
+    .dca-api-pill {
+        display: flex; align-items: center; justify-content: space-between;
+        gap: 8px; padding: 8px 12px; border-radius: 12px;
+        background: rgba(16, 185, 129, 0.08);
+        border: 1px solid rgba(16, 185, 129, 0.20);
+        font-size: 0.74rem; font-weight: 600; color: #6EE7B7;
+    }
+    .dca-api-pill.offline {
+        background: rgba(239, 68, 68, 0.08);
+        border-color: rgba(239, 68, 68, 0.22); color: #FCA5A5;
+    }
+    .dca-api-dot {
+        width: 7px; height: 7px; border-radius: 50%;
+        background: #34D399; box-shadow: 0 0 8px #34D399;
+        display: inline-block; margin-right: 7px;
+    }
+    .dca-api-pill.offline .dca-api-dot { background: #F87171; box-shadow: 0 0 8px #F87171; }
+    .dca-api-latency { color: {muted}; font-family: 'JetBrains Mono', monospace; font-size: 0.65rem; }
+    .dca-section-label {
+        margin: 18px 2px 7px;
+        font-size: 0.62rem; font-weight: 700; text-transform: uppercase;
+        letter-spacing: 0.14em; color: {muted};
+    }
+
+    /* sidebar nav: only the radio right after the nav anchor becomes icon pills */
+    section[data-testid="stSidebar"] div[data-testid="stElementContainer"]:has(.dca-nav-anchor) + div[data-testid="stElementContainer"] [data-testid="stRadioGroup"] {
+        gap: 6px; display: flex; flex-direction: column;
+    }
+    section[data-testid="stSidebar"] div[data-testid="stElementContainer"]:has(.dca-nav-anchor) + div[data-testid="stElementContainer"] [data-testid="stRadioOption"] {
+        display: flex; align-items: center; gap: 10px;
+        padding: 9px 12px; border-radius: 12px;
+        border: 1px solid transparent;
+        color: {muted};
+        cursor: pointer;
+        transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+    }
+    section[data-testid="stSidebar"] div[data-testid="stElementContainer"]:has(.dca-nav-anchor) + div[data-testid="stElementContainer"] [data-testid="stRadioOption"] > div > div:first-child {
+        display: none !important;
+    }
+    section[data-testid="stSidebar"] div[data-testid="stElementContainer"]:has(.dca-nav-anchor) + div[data-testid="stElementContainer"] [data-testid="stRadioOption"] [data-testid="stMarkdownContainer"] p {
+        font-size: 0.86rem; font-weight: 500; color: inherit;
+    }
+    section[data-testid="stSidebar"] div[data-testid="stElementContainer"]:has(.dca-nav-anchor) + div[data-testid="stElementContainer"] [data-testid="stRadioOption"]:hover {
+        background: {chip}; color: {text};
+    }
+    section[data-testid="stSidebar"] div[data-testid="stElementContainer"]:has(.dca-nav-anchor) + div[data-testid="stElementContainer"] [data-testid="stRadioOption"][data-selected="true"] {
+        background: linear-gradient(90deg, rgba(99, 102, 241, 0.16), rgba(139, 92, 246, 0.05));
+        border-color: rgba(99, 102, 241, 0.30);
+        color: #FFFFFF;
+        box-shadow: inset 3px 0 0 {accent2};
+    }
+    section[data-testid="stSidebar"] div[data-testid="stElementContainer"]:has(.dca-nav-anchor) + div[data-testid="stElementContainer"] [data-testid="stRadioGroup"] > div:nth-child(1) [data-testid="stRadioOption"]::before { content: "💬"; font-size: 0.95rem; }
+    section[data-testid="stSidebar"] div[data-testid="stElementContainer"]:has(.dca-nav-anchor) + div[data-testid="stElementContainer"] [data-testid="stRadioGroup"] > div:nth-child(2) [data-testid="stRadioOption"]::before { content: "🎙"; font-size: 0.95rem; }
+    section[data-testid="stSidebar"] div[data-testid="stElementContainer"]:has(.dca-nav-anchor) + div[data-testid="stElementContainer"] [data-testid="stRadioGroup"] > div:nth-child(3) [data-testid="stRadioOption"]::before { content: "📁"; font-size: 0.95rem; }
+    section[data-testid="stSidebar"] div[data-testid="stElementContainer"]:has(.dca-nav-anchor) + div[data-testid="stElementContainer"] [data-testid="stRadioGroup"] > div:nth-child(4) [data-testid="stRadioOption"]::before { content: "📊"; font-size: 0.95rem; }
+    section[data-testid="stSidebar"] div[data-testid="stElementContainer"]:has(.dca-nav-anchor) + div[data-testid="stElementContainer"] [data-testid="stRadioGroup"] > div:nth-child(5) [data-testid="stRadioOption"]::before { content: "👥"; font-size: 0.95rem; }
+    section[data-testid="stSidebar"] div[data-testid="stElementContainer"]:has(.dca-nav-anchor) + div[data-testid="stElementContainer"] [data-testid="stRadioGroup"] > div:nth-child(1) [data-testid="stRadioOption"]::after {
+        content: "AI"; margin-left: auto; font-size: 0.58rem; font-weight: 700;
+        letter-spacing: 0.04em; padding: 2px 6px; border-radius: 6px;
+        color: #A5B4FC; background: rgba(99, 102, 241, 0.18);
+    }
+    section[data-testid="stSidebar"] div[data-testid="stElementContainer"]:has(.dca-nav-anchor) + div[data-testid="stElementContainer"] [data-testid="stRadioGroup"] > div:nth-child(2) [data-testid="stRadioOption"]::after {
+        content: "Voice"; margin-left: auto; font-size: 0.58rem; font-weight: 700;
+        letter-spacing: 0.04em; padding: 2px 6px; border-radius: 6px;
+        color: #C4B5FD; background: rgba(139, 92, 246, 0.18);
+    }
+
+    .dca-profile-card {
+        display: flex; align-items: center; gap: 10px;
+        margin-top: 14px; padding: 10px;
+        border: 1px solid {border}; border-radius: 14px;
+        background: {chip};
+    }
+    .dca-avatar {
+        width: 36px; height: 36px; border-radius: 11px;
+        display: grid; place-items: center; flex: 0 0 auto;
+        font-size: 0.72rem; font-weight: 700; color: #fff;
+        background: linear-gradient(135deg, #818CF8, #7C3AED);
+        box-shadow: 0 6px 18px {glow};
+    }
+    .dca-profile-name { font-size: 0.8rem; font-weight: 600; color: {text}; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .dca-profile-role { font-size: 0.68rem; color: {muted}; }
+
+    /* ------------------------------------------------------------- typography */
+    h1, h2, h3, h4 { color: {text} !important; font-weight: 650; letter-spacing: -0.02em; }
     p, li, span, .stMarkdown { color: {text}; }
     [data-testid="stCaptionContainer"], .stCaption { color: {muted} !important; }
-    a { color: {accent}; }
-    code, pre { color: {text} !important; background: {chip} !important;
-        border-radius: 6px; }
+    a { color: #A5B4FC; }
+    code, pre { color: {text} !important; background: {chip} !important; border-radius: 8px; }
+    hr { border-color: {border} !important; }
 
-    /* cards: metrics, chat, forms, expanders */
+    .dca-topbar {
+        position: sticky; top: 0; z-index: 25;
+        display: flex; align-items: center; justify-content: space-between;
+        gap: 12px; padding: 10px 2px 14px; margin-bottom: 12px;
+        border-bottom: 1px solid {border};
+        background: linear-gradient(180deg, {bg} 30%, transparent);
+        backdrop-filter: blur(12px);
+    }
+    .dca-crumb {
+        display: flex; align-items: center; gap: 7px;
+        font-size: 0.72rem; color: {muted};
+    }
+    .dca-crumb strong { color: {text}; font-weight: 600; }
+    .dca-crumb-sep { color: {muted}; opacity: 0.6; }
+    .dca-top-chip {
+        display: inline-flex; align-items: center; gap: 6px;
+        padding: 5px 10px; border-radius: 9px;
+        border: 1px solid {border}; background: {chip};
+        font-size: 0.68rem; color: {muted};
+    }
+    .dca-top-chip .dca-api-dot { margin-right: 0; }
+    .dca-top-chip.offline {
+        background: rgba(239, 68, 68, 0.08);
+        border-color: rgba(239, 68, 68, 0.22); color: #FCA5A5;
+    }
+    .dca-top-chip.offline .dca-api-dot { background: #F87171; box-shadow: 0 0 8px #F87171; }
+
+    .dca-page-head { margin: 4px 0 18px; }
+    .dca-eyebrow {
+        font-size: 0.62rem; font-weight: 700; text-transform: uppercase;
+        letter-spacing: 0.16em; color: {muted}; margin-bottom: 5px;
+    }
+    .dca-page-title {
+        margin: 0; font-size: 1.65rem; line-height: 1.15;
+        font-weight: 650; letter-spacing: -0.025em; color: {text};
+    }
+    .dca-page-sub { margin-top: 5px; font-size: 0.86rem; color: {muted}; }
+
+    /* -------------------------------------------------------------- chat hero */
+    .dca-hero {
+        display: flex; flex-direction: column; align-items: center;
+        text-align: center; padding: 34px 8px 18px;
+    }
+    .dca-hero-icon {
+        width: 62px; height: 62px; border-radius: 20px;
+        display: grid; place-items: center; font-size: 1.65rem;
+        color: #C7D2FE;
+        background: {card};
+        border: 1px solid rgba(99, 102, 241, 0.32);
+        box-shadow: 0 0 45px {glow};
+        backdrop-filter: blur(18px);
+        margin-bottom: 18px;
+    }
+    .dca-hero-title {
+        margin: 0; font-size: clamp(1.6rem, 3vw, 2.35rem);
+        line-height: 1.12; font-weight: 650; letter-spacing: -0.03em;
+        color: {text};
+    }
+    .dca-hero-sub {
+        margin: 10px auto 0; max-width: 620px;
+        font-size: 0.9rem; line-height: 1.55; color: {muted};
+    }
+    .dca-context-pill {
+        display: inline-flex; align-items: center; flex-wrap: wrap;
+        justify-content: center; gap: 7px; margin-top: 18px;
+        padding: 7px 13px; border-radius: 999px;
+        border: 1px solid {border}; background: {card};
+        font-size: 0.72rem; color: {muted};
+        backdrop-filter: blur(14px);
+    }
+    .dca-context-pill .dca-context-dot {
+        width: 6px; height: 6px; border-radius: 50%;
+        background: {accent}; box-shadow: 0 0 8px {accent};
+    }
+    .dca-context-pill strong { color: #C7D2FE; font-weight: 600; }
+    .dca-context-pill .dca-sep { opacity: 0.45; }
+    .dca-context-pill .dca-scope { color: #C4B5FD; }
+
+    /* suggested prompts: cards inside the columns block right after the anchor */
+    div[data-testid="stElementContainer"]:has(.dca-suggest-anchor) + div[data-testid="stLayoutWrapper"] div[data-testid="stButton"] button {
+        min-height: 76px; height: auto;
+        justify-content: flex-start; text-align: left;
+        padding: 15px 16px; border-radius: 16px;
+        background: {card}; border: 1px solid {border};
+        color: {text}; font-size: 0.84rem; font-weight: 550;
+        box-shadow: 0 8px 32px {shadow};
+        backdrop-filter: blur(16px);
+        transition: transform 0.18s ease, border-color 0.18s ease, background 0.18s ease;
+    }
+    div[data-testid="stElementContainer"]:has(.dca-suggest-anchor) + div[data-testid="stLayoutWrapper"] div[data-testid="stButton"] button p {
+        text-align: left; white-space: normal; line-height: 1.45;
+    }
+    div[data-testid="stElementContainer"]:has(.dca-suggest-anchor) + div[data-testid="stLayoutWrapper"] div[data-testid="stButton"] button:hover {
+        transform: translateY(-2px);
+        border-color: rgba(129, 140, 248, 0.38);
+        background: {card_hover};
+        color: {text};
+    }
+
+    /* ----------------------------------------------------------------- cards */
+    .dca-card {
+        background: {card}; border: 1px solid {border};
+        border-radius: 16px; padding: 16px 18px;
+        box-shadow: 0 8px 32px {shadow};
+        backdrop-filter: blur(18px);
+        -webkit-backdrop-filter: blur(18px);
+    }
+    .dca-card-label {
+        font-size: 0.66rem; font-weight: 650; text-transform: uppercase;
+        letter-spacing: 0.1em; color: {muted};
+    }
+    .dca-card-value {
+        margin-top: 6px; font-size: 1.55rem; line-height: 1.1;
+        font-weight: 600; color: {text};
+    }
+    .dca-card-foot { margin-top: 5px; font-size: 0.72rem; color: {muted}; }
+    .dca-card-foot.good { color: #6EE7B7; }
+    .dca-card-foot.accent { color: #A5B4FC; }
+
     div[data-testid="stMetric"] {
-        background-color: {card}; border: 1px solid {border};
-        border-radius: 12px; padding: 14px 18px;
-        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+        background: {card}; border: 1px solid {border};
+        border-radius: 16px; padding: 16px 18px;
+        box-shadow: 0 8px 32px {shadow};
+        backdrop-filter: blur(18px);
     }
-    div[data-testid="stMetricLabel"] p { color: {muted} !important; }
-    div[data-testid="stMetricValue"] { color: {text} !important; }
-    .stChatMessage {
-        background-color: {card}; border: 1px solid {border};
-        border-radius: 14px;
+    div[data-testid="stMetricLabel"] p {
+        color: {muted} !important; font-size: 0.68rem; font-weight: 650;
+        text-transform: uppercase; letter-spacing: 0.08em;
     }
-    div[data-testid="stForm"] {
-        background-color: {card}; border: 1px solid {border};
-        border-radius: 12px;
-    }
-    div[data-testid="stExpander"] {
-        background-color: {card}; border: 1px solid {border} !important;
-        border-radius: 10px;
-    }
-    details[data-testid="stExpander"] summary { color: {text}; }
+    div[data-testid="stMetricValue"] { color: {text} !important; font-family: 'JetBrains Mono', monospace; }
+    div[data-testid="stMetricDelta"] { font-family: 'JetBrains Mono', monospace; }
 
-    /* inputs */
-    .stTextInput input, .stTextArea textarea,
-    div[data-basweb="text-input"] input {
+    div[data-testid="stForm"], div[data-testid="stExpander"] {
+        background: {card}; border: 1px solid {border} !important;
+        border-radius: 14px; backdrop-filter: blur(16px);
+    }
+    details[data-testid="stExpander"] summary { color: {text}; font-size: 0.84rem; }
+    details[data-testid="stExpander"] summary:hover { color: #C7D2FE; }
+
+    /* ----------------------------------------------------------------- tables */
+    .dca-table-wrap {
+        width: 100%; overflow-x: auto;
+        border: 1px solid {border}; border-radius: 16px;
+        background: {card}; box-shadow: 0 8px 32px {shadow};
+        backdrop-filter: blur(18px);
+    }
+    table.dca-table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+    .dca-table thead th {
+        padding: 11px 15px; text-align: left;
+        font-size: 0.64rem; font-weight: 700; text-transform: uppercase;
+        letter-spacing: 0.1em; color: {muted};
+        background: {chip}; border-bottom: 1px solid {border};
+        white-space: nowrap;
+    }
+    .dca-table tbody td {
+        padding: 11px 15px; border-bottom: 1px solid {border};
+        color: {text}; vertical-align: middle;
+    }
+    .dca-table tbody tr:last-child td { border-bottom: none; }
+    .dca-table tbody tr { transition: background 0.15s ease; }
+    .dca-table tbody tr:hover { background: {chip}; }
+    .dca-table .muted { color: {muted}; }
+    .dca-table .mono { font-family: 'JetBrains Mono', monospace; font-size: 0.75rem; }
+    .dca-table .right { text-align: right; }
+    .dca-table .doc-cell { display: flex; align-items: center; gap: 9px; min-width: 0; }
+    .dca-table .doc-icon {
+        width: 28px; height: 28px; border-radius: 8px; flex: 0 0 auto;
+        display: grid; place-items: center;
+        background: {chip}; border: 1px solid {border}; color: #A5B4FC;
+        font-size: 0.8rem;
+    }
+    .dca-badge {
+        display: inline-flex; align-items: center; gap: 5px;
+        padding: 3px 9px; border-radius: 999px;
+        border: 1px solid {border}; background: {chip};
+        color: {muted}; font-size: 0.68rem; font-weight: 600;
+        white-space: nowrap;
+    }
+    .dca-badge::before {
+        content: ""; width: 5px; height: 5px; border-radius: 50%;
+        background: currentColor; opacity: 0.9;
+    }
+    .dca-badge.ready { color: #6EE7B7; background: rgba(16, 185, 129, 0.12); border-color: rgba(16, 185, 129, 0.24); }
+    .dca-badge.processing { color: #FCD34D; background: rgba(245, 158, 11, 0.12); border-color: rgba(245, 158, 11, 0.24); }
+    .dca-badge.error { color: #FCA5A5; background: rgba(239, 68, 68, 0.12); border-color: rgba(239, 68, 68, 0.24); }
+    .dca-badge.admin { color: #A5B4FC; background: rgba(99, 102, 241, 0.14); border-color: rgba(99, 102, 241, 0.26); }
+    .dca-badge.member { color: #C4B5FD; background: rgba(139, 92, 246, 0.12); border-color: rgba(139, 92, 246, 0.24); }
+    .dca-badge.ai-on { color: #6EE7B7; background: rgba(16, 185, 129, 0.10); border-color: rgba(16, 185, 129, 0.22); }
+    .dca-badge.ai-off { color: {muted}; }
+
+    /* ----------------------------------------------------------------- inputs */
+    .stTextInput input, .stTextArea textarea, .stNumberInput input,
+    div[data-baseweb="input"] input {
         background-color: {input} !important; color: {text} !important;
-        border: 1px solid {border} !important; border-radius: 10px;
+        border: 1px solid {border} !important; border-radius: 11px;
     }
-    div[data-basweb="text-input"] { border-color: {border}; }
-    .stSelectbox > div > div, .stMultiSelect > div > div {
+    .stTextInput input:focus, .stTextArea textarea:focus,
+    div[data-baseweb="input"]:focus-within {
+        border-color: {accent} !important;
+        box-shadow: 0 0 0 2px {glow};
+    }
+    div[data-baseweb="select"] > div {
         background-color: {input} !important;
-        border-color: {border} !important; border-radius: 10px;
+        border-color: {border} !important; border-radius: 11px;
     }
-    div[data-basweb="selectbox"] > div > div, div[data-basweb="multi-select"] div {
-        background-color: {input};
+    div[data-baseweb="select"] > div:hover { border-color: {border_strong} !important; }
+    div[data-baseweb="popover"] { background: {bg_soft}; border: 1px solid {border}; border-radius: 12px; }
+    div[data-baseweb="menu"] { background: {bg_soft}; }
+    div[data-baseweb="menu"] li { color: {text}; }
+    div[data-baseweb="menu"] li:hover { background: {chip}; }
+    div[data-testid="stMultiSelect"] span[data-baseweb="tag"] {
+        background-color: {chip}; color: {text}; border-radius: 8px;
     }
-    div[data-testid="stMultiSelect"] span[data-basweb="tag"] {
-        background-color: {chip}; color: {text};
-        border-radius: 8px;
+    label[data-testid="stWidgetLabel"] p { color: {muted} !important; font-size: 0.74rem; }
+
+    /* ---------------------------------------------------------------- buttons */
+    .stButton button, .stDownloadButton button, .stFormSubmitButton button {
+        border-radius: 11px; border: 1px solid {border};
+        background: {chip}; color: {text};
+        font-weight: 550;
+        transition: background 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+    }
+    .stButton button:hover, .stDownloadButton button:hover,
+    .stFormSubmitButton button:hover {
+        background: {card_hover}; border-color: {accent}; color: {text};
+    }
+    .stButton button:active, .stFormSubmitButton button:active { transform: scale(0.985); }
+    .stButton button[kind="primary"], .stButton button[kind="primaryFormSubmit"],
+    .stFormSubmitButton button[kind="primary"], .stFormSubmitButton button[kind="primaryFormSubmit"] {
+        background: linear-gradient(135deg, {accent}, {accent2});
+        color: {accent_text}; border-color: transparent;
+        box-shadow: 0 8px 24px {glow};
+    }
+    .stButton button[kind="primary"]:hover,
+    .stButton button[kind="primaryFormSubmit"]:hover,
+    .stFormSubmitButton button[kind="primary"]:hover,
+    .stFormSubmitButton button[kind="primaryFormSubmit"]:hover { filter: brightness(1.08); }
+    .stButton button:disabled, .stFormSubmitButton button:disabled { opacity: 0.45; }
+
+    /* --------------------------------------------------------------- uploader */
+    div[data-testid="stFileUploaderDropzone"] {
+        border: 2px dashed rgba(99, 102, 241, 0.35) !important;
+        background: rgba(99, 102, 241, 0.03) !important;
+        border-radius: 18px;
+        padding: 22px;
+        transition: border-color 0.18s ease, background 0.18s ease;
+    }
+    div[data-testid="stFileUploaderDropzone"]:hover {
+        border-color: rgba(129, 140, 248, 0.70) !important;
+        background: rgba(99, 102, 241, 0.06) !important;
     }
 
-    /* buttons */
-    .stButton > button, .stDownloadButton > button, .stFormSubmitButton > button {
-        border-radius: 10px; border: 1px solid {border};
-        background-color: {card}; color: {text};
-        transition: background-color 0.15s ease, border-color 0.15s ease;
+    /* ------------------------------------------------------------------- chat */
+    div[data-testid="stChatMessage"] {
+        background: transparent; border: none; padding: 0;
     }
-    .stButton > button:hover {
-        background-color: {card_hover}; border-color: {accent};
+    div[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarAssistant"], [data-testid="chatAvatarIcon-assistant"]) {
+        background: {card}; border: 1px solid {border};
+        border-radius: 18px; padding: 14px 16px;
+        box-shadow: 0 8px 32px {shadow};
+        backdrop-filter: blur(18px);
     }
-    .stButton > button[kind="primary"],
-    .stFormSubmitButton > button[kind="primary"] {
-        background-color: {accent}; color: {accent_text};
-        border-color: {accent};
+    div[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"], [data-testid="chatAvatarIcon-user"]) {
+        background: transparent; border: none;
     }
-    .stButton > button[kind="primary"]:hover { filter: brightness(1.08); }
+    div[data-testid^="stChatMessageAvatar"], div[data-testid^="chatAvatarIcon"] {
+        background: {chip}; border: 1px solid {border}; border-radius: 12px;
+    }
+    div[data-testid="stChatMessage"]:has(.dca-user-bubble) [data-testid="stMarkdownContainer"] {
+        display: flex; justify-content: flex-end;
+    }
+    .dca-user-bubble {
+        background: linear-gradient(135deg, {accent}, {accent2});
+        color: #FFFFFF; padding: 11px 16px;
+        border-radius: 18px 18px 4px 18px;
+        display: inline-block; max-width: 85%;
+        margin-left: auto; line-height: 1.5;
+        box-shadow: 0 8px 24px {glow};
+        text-align: left;
+    }
+    .dca-assistant-meta {
+        color: {muted}; font-size: 0.74rem; margin-top: 8px;
+        font-family: 'JetBrains Mono', monospace;
+    }
+    .dca-composer-hint {
+        color: {muted}; font-size: 0.72rem; margin-top: 7px;
+        text-align: center;
+    }
 
-    /* composer bar (ChatGPT style) */
+    /* composer */
+    div[data-testid="stChatInput"] { background: transparent; }
     div[data-testid="stChatInput"] > div {
-        background-color: {card}; border: 1px solid {border};
-        border-radius: 999px;
+        background: {card}; border: 1px solid {border_strong};
+        border-radius: 18px;
+        box-shadow: 0 12px 40px {shadow};
+        backdrop-filter: blur(18px);
     }
     div[data-testid="stChatInput"] textarea {
-        background-color: {card} !important; color: {text} !important;
+        background-color: transparent !important; color: {text} !important;
         caret-color: {accent};
     }
     button[data-testid="stChatInputSubmitButton"] {
-        background-color: {accent} !important; color: {accent_text} !important;
-        border-radius: 999px !important; border: none !important;
+        background: linear-gradient(135deg, {accent}, {accent2}) !important;
+        color: #FFFFFF !important; border-radius: 11px !important;
+        border: none !important; box-shadow: 0 6px 18px {glow};
     }
     button[data-testid="stChatInputSubmitButton"]:disabled {
-        background-color: {chip} !important; color: {muted} !important;
+        background: {chip} !important; color: {muted} !important;
+        box-shadow: none;
     }
     button[data-testid="stPopoverButton"] {
-        background-color: {card} !important;
-        border: 1px solid {border} !important; border-radius: 999px !important;
+        background: {card} !important;
+        border: 1px solid {border} !important; border-radius: 14px !important;
         box-shadow: none !important;
-        min-width: 44px !important; height: 40px;
+        min-width: 44px !important; height: 42px;
         white-space: nowrap; overflow: visible;
     }
     button[data-testid="stPopoverButton"] .stMarkdownEllipsis {
@@ -538,51 +942,64 @@ THEME_CSS_TEMPLATE = """
     }
     button[data-testid="stPopoverButton"] p,
     button[data-testid="stPopoverButton"] span {
-        color: {muted} !important; font-size: 1.15rem !important;
+        color: {muted} !important; font-size: 1.1rem !important;
     }
+    button[data-testid="stPopoverButton"]:hover { border-color: {accent} !important; }
     button[data-testid="stPopoverButton"]:hover p,
-    button[data-testid="stPopoverButton"]:hover span {
-        color: {text} !important;
-    }
-    button[data-testid="stPopoverButton"]:hover {
-        border-color: {accent} !important;
-    }
+    button[data-testid="stPopoverButton"]:hover span { color: {text} !important; }
     div[data-testid="stPopoverBody"] {
-        background-color: {card}; border: 1px solid {border};
+        background: {bg_soft}; border: 1px solid {border};
         border-radius: 14px;
     }
-    .dca-composer-hint { color: {muted}; font-size: 0.82rem; margin-top: 4px; }
 
-    /* chat user bubble */
-    .dca-user-bubble {
-        background-color: {accent}; color: {accent_text};
-        padding: 10px 16px; border-radius: 16px 16px 4px 16px;
-        display: inline-block; max-width: 85%;
-        margin-left: auto; line-height: 1.45;
-    }
-    .dca-assistant-meta {
-        color: {muted}; font-size: 0.8rem; margin-top: 6px;
-    }
-
-    /* tables & tabs */
-    div[data-testid="stDataFrame"] {
-        border: 1px solid {border}; border-radius: 12px;
-        background-color: {card};
-    }
-    .stTabs [data-basweb="tab-list"] { gap: 6px; }
-    .stTabs [data-basweb="tab"] {
-        color: {muted}; border-radius: 8px 8px 0 0;
-        padding: 6px 14px;
+    /* ------------------------------------------------------------------- tabs */
+    .stTabs [data-baseweb="tab-list"] { gap: 6px; border-bottom: 1px solid {border}; }
+    .stTabs [data-baseweb="tab"] {
+        color: {muted}; border-radius: 10px 10px 0 0;
+        padding: 8px 14px; font-size: 0.82rem;
     }
     .stTabs [aria-selected="true"] { color: {text} !important; }
-    .stTabs [data-basweb="tab-highlight"] { background-color: {accent}; }
+    .stTabs [data-baseweb="tab-highlight"] { background: linear-gradient(90deg, {accent}, {accent2}); }
     div[data-testid="stSpinner"] > div { border-top-color: {accent} !important; }
 
-    /* scrollbars */
-    ::-webkit-scrollbar { width: 10px; height: 10px; }
-    ::-webkit-scrollbar-thumb { background: {chip}; border-radius: 8px; }
-    ::-webkit-scrollbar-thumb:hover { background: {muted}; }
+    /* ------------------------------------------------------------------ login */
+    .dca-login-hero { text-align: center; padding: 42px 0 10px; }
+    .dca-login-hero .dca-hero-icon { margin: 0 auto 16px; }
+    .dca-login-hero h1 {
+        margin: 0; font-size: 2rem; letter-spacing: -0.03em;
+    }
+    .dca-login-hero p { margin: 8px auto 0; max-width: 520px; color: {muted}; font-size: 0.88rem; }
+
+    /* --------------------------------------------------------------- alerts */
+    div[data-testid="stAlert"] {
+        border-radius: 13px; border: 1px solid {border};
+        background: {card}; color: {text};
+    }
+    div[data-testid="stAlert"]:has([data-testid="stAlertContentError"]) {
+        background: rgba(239, 68, 68, 0.10); border-color: rgba(239, 68, 68, 0.30);
+    }
+    div[data-testid="stAlert"]:has([data-testid="stAlertContentSuccess"]) {
+        background: rgba(16, 185, 129, 0.10); border-color: rgba(16, 185, 129, 0.28);
+    }
+    div[data-testid="stAlert"]:has([data-testid="stAlertContentWarning"]) {
+        background: rgba(245, 158, 11, 0.10); border-color: rgba(245, 158, 11, 0.30);
+    }
+    div[data-testid="stAlert"]:has([data-testid="stAlertContentInfo"]) {
+        background: rgba(99, 102, 241, 0.10); border-color: rgba(99, 102, 241, 0.28);
+    }
+
+    /* ------------------------------------------------------------- scrollbar */
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.20); border-radius: 8px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(139, 92, 246, 0.45); }
     ::-webkit-scrollbar-track { background: transparent; }
+
+    @media (max-width: 780px) {
+        .stApp .block-container, .stMainBlockContainer { padding-left: 1rem; padding-right: 1rem; }
+        .dca-page-title { font-size: 1.4rem; }
+        .dca-hero { padding-top: 20px; }
+        .dca-topbar { padding-top: 6px; }
+    }
 </style>
 """
 
@@ -594,6 +1011,82 @@ def apply_theme() -> None:
     for name, value in variables.items():
         css = css.replace(f"{{{name}}}", value)
     st.markdown(css, unsafe_allow_html=True)
+
+
+# --------------------------------------------------------------------------
+# Small HTML presentation helpers (the visual shell around Streamlit widgets)
+# --------------------------------------------------------------------------
+
+
+def dca_escape(value: object) -> str:
+    return html.escape(str(value), quote=True)
+
+
+def dca_page_header(title: str, subtitle: str, eyebrow: str = "Workspace") -> None:
+    eyebrow_html = (
+        f'<div class="dca-eyebrow">{dca_escape(eyebrow)}</div>' if eyebrow else ""
+    )
+    st.markdown(
+        f'<div class="dca-page-head">{eyebrow_html}'
+        f'<h1 class="dca-page-title">{dca_escape(title)}</h1>'
+        f'<div class="dca-page-sub">{dca_escape(subtitle)}</div></div>',
+        unsafe_allow_html=True,
+    )
+
+
+def dca_topbar(nav: str, ready: bool) -> None:
+    status_class = "" if ready else " offline"
+    status_text = "API online" if ready else "API offline"
+    st.markdown(
+        '<div class="dca-topbar">'
+        '<div class="dca-crumb"><span>Workspace</span>'
+        '<span class="dca-crumb-sep">›</span>'
+        f"<strong>{dca_escape(nav)}</strong></div>"
+        f'<span class="dca-top-chip{status_class}">'
+        '<span class="dca-api-dot"></span>'
+        f"{status_text}</span></div>",
+        unsafe_allow_html=True,
+    )
+
+
+def dca_card(label: str, value: str, foot: str = "", tone: str = "") -> str:
+    foot_class = f"dca-card-foot {tone}".strip()
+    return (
+        '<div class="dca-card">'
+        f'<div class="dca-card-label">{dca_escape(label)}</div>'
+        f'<div class="dca-card-value">{dca_escape(value)}</div>'
+        f'<div class="{foot_class}">{dca_escape(foot)}</div>'
+        "</div>"
+    )
+
+
+def dca_badge(text: str, kind: str = "") -> str:
+    return f'<span class="dca-badge {kind}">{dca_escape(text)}</span>'
+
+
+def dca_table(
+    headers: list[str], rows: list[list[str]], right: set[int] | None = None
+) -> None:
+    """Render a styled HTML table; every cell is already-safe HTML."""
+    right = right or set()
+    head = "".join(
+        f'<th class="{"right" if index in right else ""}">{dca_escape(label)}</th>'
+        for index, label in enumerate(headers)
+    )
+    body = "".join(
+        "<tr>"
+        + "".join(
+            f'<td class="{"right" if index in right else ""}">{cell}</td>'
+            for index, cell in enumerate(row)
+        )
+        + "</tr>"
+        for row in rows
+    )
+    st.markdown(
+        '<div class="dca-table-wrap"><table class="dca-table">'
+        f"<thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>",
+        unsafe_allow_html=True,
+    )
 
 
 # --------------------------------------------------------------------------
@@ -627,8 +1120,13 @@ def init_state() -> None:
 
 
 def sign_out() -> None:
+    client = st.session_state.client
     with contextlib.suppress(Exception):
-        st.session_state.client.logout()
+        client.logout()
+    # Drop the tokens from the client jar as well; otherwise the next run
+    # could still authenticate with a not-yet-expired access token.
+    with contextlib.suppress(Exception):
+        client.set_token_cookies("", "")
     st.session_state.user = None
     st.session_state.messages = []
     st.session_state.buddy_messages = []
@@ -644,6 +1142,8 @@ def sign_out() -> None:
 
 
 def force_login(message: str) -> None:
+    with contextlib.suppress(Exception):
+        st.session_state.client.set_token_cookies("", "")
     st.session_state.user = None
     st.session_state.messages = []
     st.session_state.buddy_messages = []
@@ -744,19 +1244,44 @@ def login_page() -> None:
     client: ApiClient = st.session_state.client
 
     with st.sidebar:
-        st.title("Document Intelligence")
+        st.markdown(
+            '<div class="dca-brand">'
+            '<div class="dca-brand-logo">◆</div>'
+            '<div><div class="dca-brand-name">DocIntelligence</div>'
+            '<div class="dca-brand-sub">v2.4 Enterprise</div></div></div>',
+            unsafe_allow_html=True,
+        )
         ready = client.backend_ready()
-        status_line = "API online" if ready else "API unreachable"
-        st.caption(f"{'🟢' if ready else '🔴'} {status_line} · {API_URL}")
+        st.markdown(
+            f'<div class="dca-api-pill{"" if ready else " offline"}">'
+            f'<span><span class="dca-api-dot"></span>{"API online" if ready else "API unreachable"}</span>'
+            f'<span class="dca-api-latency">{API_URL.replace("http://", "")}</span></div>',
+            unsafe_allow_html=True,
+        )
+        st.markdown(
+            '<div class="dca-section-label">Secure access</div>', unsafe_allow_html=True
+        )
+        st.caption(
+            "Sign in to search your indexed documents with citations, or talk to Buddy."
+        )
 
-    left, center, right = st.columns([1, 2, 1])
+    left, center, right = st.columns([1, 1.45, 1])
     with center:
-        st.markdown("## Sign in")
-        st.caption(f"Connected to the API at {API_URL}")
+        st.markdown(
+            '<div class="dca-login-hero">'
+            '<div class="dca-hero-icon">✦</div>'
+            "<h1>Document Intelligence</h1>"
+            "<p>Your private AI workspace for documents, citations and hands-free "
+            "voice answers.</p></div>",
+            unsafe_allow_html=True,
+        )
         with st.form("login", border=False):
             email = st.text_input("Email", autocomplete="email")
             password = st.text_input("Password", type="password")
-            submitted = st.form_submit_button("Sign in", use_container_width=True)
+            submitted = st.form_submit_button(
+                "Sign in", type="primary", use_container_width=True
+            )
+        st.caption(f"Connected to the API at {API_URL}")
         if submitted:
             try:
                 user = client.login(email.strip(), password)
@@ -779,7 +1304,10 @@ def login_page() -> None:
 def chat_page() -> None:
     client: ApiClient = st.session_state.client
     user = st.session_state.user
-    st.subheader("Chat")
+    dca_page_header(
+        "Chat",
+        "Ask questions across your indexed documents with inline page citations.",
+    )
 
     try:
         payload = client.providers()
@@ -845,11 +1373,74 @@ def chat_page() -> None:
             "AI mode is disabled for your account — answers use local retrieval only."
         )
 
+    provider_label = labels[st.session_state.provider_id]
+    if doc_scope:
+        scope_label = f"{len(doc_scope)} of {len(doc_labels)} documents"
+    elif is_admin:
+        scope_label = {
+            "My documents": "my documents",
+            "All users": "all users' documents",
+            "Specific user": "a specific user's documents",
+        }.get(st.session_state.get("admin_scope", "My documents"), "all documents")
+    else:
+        scope_label = "all documents"
+
+    if not st.session_state.messages:
+        st.markdown(
+            '<div class="dca-hero">'
+            '<div class="dca-hero-icon">✦</div>'
+            '<h1 class="dca-hero-title">What can I help you analyze today?</h1>'
+            '<p class="dca-hero-sub">Ask questions across your indexed PDFs, '
+            "spreadsheets and contracts with inline page citations.</p>"
+            '<div class="dca-context-pill">'
+            '<span class="dca-context-dot"></span>'
+            f"<strong>{dca_escape(provider_label)}</strong>"
+            '<span class="dca-sep">·</span>'
+            f'<span class="dca-mono">{dca_escape(st.session_state.model_name)}</span>'
+            '<span class="dca-sep">·</span>'
+            f'<span class="dca-scope">{dca_escape(scope_label)}</span>'
+            "</div></div>",
+            unsafe_allow_html=True,
+        )
+        st.markdown('<div class="dca-suggest-anchor"></div>', unsafe_allow_html=True)
+        suggestions = [
+            (
+                "📄 Summarize a document",
+                "Summarize the key points of my documents.",
+                "Extract the main ideas and important numbers",
+            ),
+            (
+                "⚖️ Compare two documents",
+                "Compare the main points of my documents and highlight the differences.",
+                "Spot differences in terms, pricing or policy",
+            ),
+            (
+                "✅ Extract action items",
+                "Extract the action items from my documents and group them by owner and deadline.",
+                "Turn notes into an owner-by-owner task list",
+            ),
+            (
+                "✍️ Draft an executive brief",
+                "Draft a one-page executive brief from my documents.",
+                "Synthesize the key findings into a short memo",
+            ),
+        ]
+        suggestion_cols = st.columns(2)
+        for index, (label, prompt, help_text) in enumerate(suggestions):
+            if suggestion_cols[index % 2].button(
+                label,
+                key=f"chat_suggestion_{index}",
+                help=help_text,
+                use_container_width=True,
+            ):
+                st.session_state.chat_suggestion = prompt
+                st.rerun()
+
     for message in st.session_state.messages:
         with st.chat_message(message["role"]):
             if message["role"] == "user":
                 st.markdown(
-                    f'<div class="dca-user-bubble">{message["content"]}</div>',
+                    f'<div class="dca-user-bubble">{dca_escape(message["content"])}</div>',
                     unsafe_allow_html=True,
                 )
             else:
@@ -858,7 +1449,7 @@ def chat_page() -> None:
                 meta = message.get("meta")
                 if meta:
                     st.markdown(
-                        f'<div class="dca-assistant-meta">{meta}</div>',
+                        f'<div class="dca-assistant-meta">{dca_escape(meta)}</div>',
                         unsafe_allow_html=True,
                     )
                 audio = message.get("audio")
@@ -917,20 +1508,12 @@ def chat_page() -> None:
     with composer_main:
         question = st.chat_input("Message Document Intelligence…")
 
-    provider_label = labels[st.session_state.provider_id]
-    if doc_scope:
-        scope_label = f"{len(doc_scope)} of {len(doc_labels)} documents"
-    elif is_admin:
-        scope_label = {
-            "My documents": "my documents",
-            "All users": "all users' documents",
-            "Specific user": "a specific user's documents",
-        }.get(st.session_state.get("admin_scope", "My documents"), "all documents")
-    else:
-        scope_label = "all documents"
+    suggestion = st.session_state.pop("chat_suggestion", None)
+    if not question and suggestion:
+        question = suggestion
     st.markdown(
-        f'<div class="dca-composer-hint">{provider_label} · '
-        f"{st.session_state.model_name} · {scope_label}</div>",
+        f'<div class="dca-composer-hint">{dca_escape(provider_label)} · '
+        f"{dca_escape(st.session_state.model_name)} · {dca_escape(scope_label)}</div>",
         unsafe_allow_html=True,
     )
 
@@ -973,7 +1556,7 @@ def chat_page() -> None:
     st.session_state.messages.append({"role": "user", "content": question.strip()})
     with st.chat_message("user"):
         st.markdown(
-            f'<div class="dca-user-bubble">{question.strip()}</div>',
+            f'<div class="dca-user-bubble">{dca_escape(question.strip())}</div>',
             unsafe_allow_html=True,
         )
 
@@ -1056,7 +1639,10 @@ def render_citations(citations: list[dict]) -> None:
 def documents_page() -> None:
     client: ApiClient = st.session_state.client
     user = st.session_state.user
-    st.subheader("Documents")
+    dca_page_header(
+        "Documents",
+        "Manage your vector-indexed knowledge base and source files.",
+    )
 
     uploaded = st.file_uploader(
         "Upload PDF, DOCX, XLSX or XLSM files",
@@ -1095,25 +1681,68 @@ def documents_page() -> None:
         handle_api_failure(exc)
         return
 
-    status_icons = {"ready": "✅", "processing": "⏳", "error": "❌", "pending": "🕒"}
-    rows = []
+    total_chunks = sum(int(doc.get("chunk_count") or 0) for doc in documents)
+    total_size = sum(int(doc.get("size_bytes") or 0) for doc in documents)
+    ready_count = sum(1 for doc in documents if doc.get("status") == "ready")
+    stat_cols = st.columns(4)
+    stat_cols[0].markdown(
+        dca_card(
+            "Total Documents",
+            f"{len(documents)}",
+            f"{ready_count} ready for chat",
+            "good" if ready_count else "",
+        ),
+        unsafe_allow_html=True,
+    )
+    stat_cols[1].markdown(
+        dca_card("Indexed Chunks", f"{total_chunks:,}", "embedded segments", "accent"),
+        unsafe_allow_html=True,
+    )
+    stat_cols[2].markdown(
+        dca_card("Storage Used", format_bytes(total_size), "across uploaded files"),
+        unsafe_allow_html=True,
+    )
+    stat_cols[3].markdown(
+        dca_card(
+            "Vector Status",
+            "Healthy" if ready_count else "Empty",
+            "Ready to answer" if ready_count else "Upload & process a document",
+            "good" if ready_count else "",
+        ),
+        unsafe_allow_html=True,
+    )
+
+    status_kinds = {"ready": "ready", "processing": "processing", "error": "error"}
+    type_icons = {"PDF": "📄", "DOCX": "📝", "XLSX": "📊", "XLSM": "📊"}
+    headers = ["Document"]
+    if view_all:
+        headers.append("Owner")
+    headers += ["Type", "Size", "Chunks", "Status", "Uploaded"]
+    rows: list[list[str]] = []
     for document in documents:
-        row = {
-            "id": document["id"],
-            "file": document["filename"],
-            "status": f"{status_icons.get(document['status'], '•')} {document['status']}",
-            "chunks": document["chunk_count"],
-            "size": format_bytes(document["size_bytes"]),
-            "uploaded": format_timestamp(document["created_at"]),
-            "error": document.get("error_message") or "",
-        }
+        name = str(document["filename"])
+        ext = Path(name).suffix.lstrip(".").upper() or "FILE"
+        icon = type_icons.get(ext, "📄")
+        status = str(document["status"])
+        cells = [
+            '<div class="doc-cell">'
+            f'<span class="doc-icon">{icon}</span>'
+            f"<span>{dca_escape(name)}</span></div>"
+        ]
         if view_all:
-            owner = document.get("owner_email")
-            ordered = {"id": row["id"], "owner": owner or "-", **row}
-            row = ordered
-        rows.append(row)
+            cells.append(
+                f'<span class="muted">{dca_escape(document.get("owner_email") or "-")}</span>'
+            )
+        cells += [
+            f'<span class="dca-badge">{dca_escape(ext)}</span>',
+            f'<span class="mono muted">{dca_escape(format_bytes(document["size_bytes"]))}</span>',
+            f'<span class="mono">{int(document.get("chunk_count") or 0):,}</span>',
+            dca_badge(status, status_kinds.get(status, "")),
+            f'<span class="muted">{dca_escape(format_timestamp(document["created_at"]))}</span>',
+        ]
+        rows.append(cells)
     if rows:
-        st.dataframe(rows, use_container_width=True, hide_index=True)
+        dca_table(headers, rows)
     else:
         st.info("No documents yet — upload one above.")
 
@@ -1335,7 +1964,10 @@ def buddy_page() -> None:
         handle_api_failure(exc)
         return
 
-    st.subheader("Buddy- AI Assistant")
+    dca_page_header(
+        "Buddy- AI Assistant",
+        "Hands-free real-time voice analysis across your knowledge base.",
+    )
 
     providers = [
         {
@@ -1420,7 +2052,10 @@ def buddy_page() -> None:
 
 def history_page() -> None:
     client: ApiClient = st.session_state.client
-    st.subheader("History & cost")
+    dca_page_header(
+        "History & cost",
+        "Real-time API usage, token consumption and spend analytics.",
+    )
 
     history_tab, cost_tab = st.tabs(["Query history", "Cost usage"])
 
@@ -1450,21 +2085,43 @@ def history_page() -> None:
             return
 
         if result["items"]:
-            rows = [
-                {
-                    "time": format_timestamp(item["created_at"]),
-                    "user": item["user_email"],
-                    "provider": item["provider"],
-                    "model": item["model_name"],
-                    "query": item["query"][:80],
-                    "in": item["input_tokens"],
-                    "out": item["output_tokens"],
-                    "sec": f"{item['response_time']:.1f}",
-                    "cost": f"{item['estimated_cost']:.6f} {item['cost_currency']}",
-                }
-                for item in result["items"]
-            ]
-            st.dataframe(rows, use_container_width=True, hide_index=True)
+            provider_styles = {
+                "openai": "admin",
+                "anthropic": "member",
+                "google": "ready",
+                "local": "",
+            }
+            rows: list[list[str]] = []
+            for item in result["items"]:
+                provider = str(item["provider"])
+                rows.append(
+                    [
+                        f'<span class="mono muted">{dca_escape(format_timestamp(item["created_at"]))}</span>',
+                        dca_escape(item["user_email"]),
+                        dca_badge(provider, provider_styles.get(provider, "")),
+                        f'<span class="mono">{dca_escape(item["model_name"])}</span>',
+                        dca_escape(str(item["query"])[:90]),
+                        f'<span class="mono">{int(item["input_tokens"] or 0):,}</span>',
+                        f'<span class="mono">{int(item["output_tokens"] or 0):,}</span>',
+                        f'<span class="mono">{float(item["response_time"]):.1f}s</span>',
+                        f'<span class="mono" style="color:#6EE7B7">{float(item["estimated_cost"]):.6f} {dca_escape(item["cost_currency"])}</span>',
+                    ]
+                )
+            dca_table(
+                [
+                    "Time",
+                    "User",
+                    "Provider",
+                    "Model",
+                    "Query",
+                    "In",
+                    "Out",
+                    "Latency",
+                    "Cost",
+                ],
+                rows,
+                right={5, 6, 7, 8},
+            )
         else:
             st.info("No queries recorded for this filter.")
 
@@ -1516,36 +2173,45 @@ def history_page() -> None:
         cards[3].metric("Avg response", f"{totals['average_response_time']:.2f}s")
 
         if report["by_provider"]:
-            st.markdown("**By provider**")
-            st.dataframe(
+            st.markdown(
+                '<div class="dca-section-label">By provider</div>',
+                unsafe_allow_html=True,
+            )
+            dca_table(
+                ["Provider", "Queries", "Est. cost", "Avg latency"],
                 [
-                    {
-                        "provider": row["provider"],
-                        "queries": row["queries"],
-                        "cost": f"{row['estimated_cost']:.6f}",
-                        "avg sec": f"{row['average_response_time']:.2f}",
-                    }
+                    [
+                        dca_badge(str(row["provider"]), "admin"),
+                        f'<span class="mono">{int(row["queries"]):,}</span>',
+                        f'<span class="mono">{float(row["estimated_cost"]):.6f}</span>',
+                        f'<span class="mono">{float(row["average_response_time"]):.2f}s</span>',
+                    ]
                     for row in report["by_provider"]
                 ],
-                use_container_width=True,
-                hide_index=True,
+                right={1, 2, 3},
             )
         if report["by_user"]:
-            st.markdown("**By user**")
-            st.dataframe(
+            st.markdown(
+                '<div class="dca-section-label">By user</div>',
+                unsafe_allow_html=True,
+            )
+            dca_table(
+                ["User", "Queries", "Est. cost"],
                 [
-                    {
-                        "user": row["user_email"],
-                        "queries": row["queries"],
-                        "cost": f"{row['estimated_cost']:.6f}",
-                    }
+                    [
+                        dca_escape(row["user_email"]),
+                        f'<span class="mono">{int(row["queries"]):,}</span>',
+                        f'<span class="mono">{float(row["estimated_cost"]):.6f}</span>',
+                    ]
                     for row in report["by_user"]
                 ],
-                use_container_width=True,
-                hide_index=True,
+                right={1, 2},
             )
         if report["daily"]:
-            st.markdown("**Daily estimated cost**")
+            st.markdown(
+                '<div class="dca-section-label">Daily estimated cost</div>',
+                unsafe_allow_html=True,
+            )
             st.bar_chart(
                 {row["date"]: row["estimated_cost"] for row in report["daily"]}
             )
@@ -1558,7 +2224,10 @@ def history_page() -> None:
 
 def users_page() -> None:
     client: ApiClient = st.session_state.client
-    st.subheader("Users")
+    dca_page_header(
+        "Users & access",
+        "Manage team roles, AI access and workspace permissions.",
+    )
 
     with (
         st.expander("Create user", expanded=False),
@@ -1599,18 +2268,71 @@ def users_page() -> None:
         st.info("No users match.")
         return
 
-    rows = [
-        {
-            "id": user["id"],
-            "email": user["email"],
-            "role": user["role"],
-            "active": "✅" if user["is_active"] else "🚫",
-            "ai": "✅" if user["can_use_ai"] else "—",
-            "last login": format_timestamp(user.get("last_login_at")),
-        }
-        for user in users
-    ]
-    st.dataframe(rows, use_container_width=True, hide_index=True)
+    active_count = sum(1 for user in users if user["is_active"])
+    admin_count = sum(1 for user in users if user["role"] == "admin")
+    ai_count = sum(1 for user in users if user["can_use_ai"])
+    stat_cols = st.columns(4)
+    stat_cols[0].markdown(
+        dca_card("Total Users", f"{len(users)}", "matching current filter"),
+        unsafe_allow_html=True,
+    )
+    stat_cols[1].markdown(
+        dca_card(
+            "Active Accounts",
+            f"{active_count}",
+            f"{len(users) - active_count} disabled",
+            "good" if active_count == len(users) else "",
+        ),
+        unsafe_allow_html=True,
+    )
+    stat_cols[2].markdown(
+        dca_card("Administrators", f"{admin_count}", "full workspace access", "accent"),
+        unsafe_allow_html=True,
+    )
+    stat_cols[3].markdown(
+        dca_card(
+            "AI Access",
+            f"{ai_count}",
+            f"{len(users) - ai_count} local retrieval only",
+            "good" if ai_count else "",
+        ),
+        unsafe_allow_html=True,
+    )
+
+    def avatar_for(email: str) -> str:
+        local = email.split("@", 1)[0]
+        letters = "".join(ch for ch in local if ch.isalnum())[:2].upper() or "US"
+        return letters
+
+    rows: list[list[str]] = []
+    for user in users:
+        role_kind = "admin" if user["role"] == "admin" else "member"
+        role_text = "Admin" if user["role"] == "admin" else "Member"
+        ai_badge = (
+            dca_badge("Enabled", "ai-on")
+            if user["can_use_ai"]
+            else dca_badge("Local only", "ai-off")
+        )
+        active_badge = (
+            dca_badge("Active", "ready")
+            if user["is_active"]
+            else dca_badge("Disabled", "error")
+        )
+        rows.append(
+            [
+                '<div class="doc-cell">'
+                f'<span class="dca-avatar">{dca_escape(avatar_for(user["email"]))}</span>'
+                f"<span>{dca_escape(user['email'])}</span></div>",
+                dca_badge(role_text, role_kind),
+                ai_badge,
+                active_badge,
+                f'<span class="mono muted">{dca_escape(format_timestamp(user.get("last_login_at")))}</span>',
+            ]
+        )
+    dca_table(
+        ["Member", "Role", "AI access", "Status", "Last sign-in"],
+        rows,
+    )
 
     with st.expander("Manage a user"):
         user_labels = {user["id"]: f"#{user['id']} {user['email']}" for user in users}
@@ -1668,16 +2390,31 @@ def users_page() -> None:
 # --------------------------------------------------------------------------
 
 
-def sidebar(client: ApiClient) -> None:
+def sidebar(client: ApiClient) -> bool:
     user = st.session_state.user
+    ready = client.backend_ready()
     with st.sidebar:
-        st.title("Document Intelligence")
-        ready = client.backend_ready()
-        st.caption(
-            f"{'🟢' if ready else '🔴'} API {'online' if ready else 'unreachable'}"
+        st.markdown(
+            '<div class="dca-brand">'
+            '<div class="dca-brand-logo">◆</div>'
+            '<div><div class="dca-brand-name">DocIntelligence</div>'
+            '<div class="dca-brand-sub">v2.4 Enterprise</div></div></div>',
+            unsafe_allow_html=True,
+        )
+        host = API_URL.replace("http://", "").replace("https://", "")
+        st.markdown(
+            f'<div class="dca-api-pill{"" if ready else " offline"}">'
+            f'<span><span class="dca-api-dot"></span>'
+            f"{'API online' if ready else 'API offline'}</span>"
+            f'<span class="dca-api-latency">{dca_escape(host)}</span></div>',
+            unsafe_allow_html=True,
         )
 
-        st.divider()
+        st.markdown(
+            '<div class="dca-section-label">Workspace</div>',
+            unsafe_allow_html=True,
+        )
+        st.markdown('<div class="dca-nav-anchor"></div>', unsafe_allow_html=True)
         nav_home = st.radio(
             "Workspace",
             ["Chat", "Buddy", "Documents"]
@@ -1686,10 +2423,22 @@ def sidebar(client: ApiClient) -> None:
         )
         st.session_state["nav"] = nav_home
 
-        st.divider()
-        with st.expander("Profile", expanded=False):
-            st.markdown(f"**{user['email']}**")
-            role_label = "Administrator" if user["role"] == "admin" else "Member"
+        email = str(user["email"])
+        local = email.split("@", 1)[0]
+        initials = "".join(ch for ch in local if ch.isalnum())[:2].upper() or "US"
+        role_label = "Administrator" if user["role"] == "admin" else "Member"
+        st.markdown(
+            '<div class="dca-profile-card">'
+            f'<div class="dca-avatar">{dca_escape(initials)}</div>'
+            '<div style="min-width:0"><div class="dca-profile-name">'
+            f"{dca_escape(email)}</div>"
+            f'<div class="dca-profile-role">{dca_escape(role_label)}</div>'
+            "</div></div>",
+            unsafe_allow_html=True,
+        )
+
+        with st.expander("Profile & settings", expanded=False):
+            st.markdown(f"**{dca_escape(email)}**")
             st.caption(role_label)
             st.caption(f"Member since {format_timestamp(user['created_at'])}")
             if user.get("last_login_at"):
@@ -1730,6 +2479,7 @@ def sidebar(client: ApiClient) -> None:
                 client.post("/auth/logout-all")
             finally:
                 sign_out()
+    return ready
 
 
 def handle_api_failure(exc: Exception) -> None:
@@ -1743,8 +2493,11 @@ def workspace() -> None:
     client: ApiClient = st.session_state.client
     apply_theme()
     sync_browser_auth()
-    sidebar(client)
+    ready = sidebar(client)
     nav = st.session_state.get("nav", "Chat")
+    if nav in {"History & cost", "Users"} and st.session_state.user["role"] != "admin":
+        nav = "Chat"
+    dca_topbar(nav, ready)
     page_map = {
         "Chat": chat_page,
         "Buddy": buddy_page,
@@ -1767,9 +2520,11 @@ def main() -> None:
     st.session_state.setdefault("auth_tokens", None)
     st.session_state.setdefault("auth_synced", None)
 
-    if st.session_state.user is None:
+    if st.session_state.user is None and st.session_state.get("auth_tokens") != "clear":
         # After a browser reload the cookie jar is gone; rebuild it from the
         # tokens the browser kept (the auto-refresh inside me() rotates them).
+        # Skip this after an explicit sign-out so a still-valid access token
+        # in the browser copy cannot silently sign the user back in.
         with contextlib.suppress(Exception):
             restore_session()
     if st.session_state.user is None:

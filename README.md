@@ -41,7 +41,7 @@ Streamlit client with browser-persisted sessions.
 | **Buddy assistant** | Hands-free, voice-only wake-word assistant: listens, detects speech, answers aloud from time/date, Wikipedia, calculator, websites, jokes **and your uploaded documents**, with voice-controlled document chat, provider/model options and citations |
 | **RBAC** | Admins see/manage everything; users see only their own documents; per-account AI-mode switch |
 | **Auth** | Argon2 password hashing, JWT access/refresh cookies with rotation & reuse detection, session list, revoke-all |
-| **UI** | Streamlit client: dark/light themes, ChatGPT-style composer, browser-persisted login across refresh |
+| **UI** | Streamlit client with an obsidian/indigo glass design: dark/light themes, icon sidebar, ambient grid, stat cards and styled tables, ChatGPT-style composer, browser-persisted login across refresh |
 | **Ops** | Rate limiting, security headers, request-ID logging, health endpoints, structured logging, CORS |
 
 ---
@@ -102,6 +102,7 @@ AI-Powered Document Chat Application/   ← MAIN directory: everything lives her
 │   │       └── index.html      # voice-only Buddy widget (mic, VAD, orb, model options, doc chat, citations, audio playback)
 │   └── main.py                 # FastAPI app, lifespan (backfill + speech warmup)
 ├── streamlit_app.py            # the Streamlit client
+├── .streamlit/config.toml      # obsidian dark base theme for Streamlit's own widgets
 ├── tests/                      # pytest suite
 ├── alembic/ · migrations/      # DB migrations
 ├── uploads/ · vector_data/ · backups/ · voice_models/
@@ -222,6 +223,10 @@ On startup the backend:
 
 ## Using the Streamlit UI
 
+- **Interface** — obsidian dark theme with indigo/violet glass surfaces, an
+  ambient grid, icon sidebar, top context bar, hero suggestion cards, stat cards
+  and styled tables; the **Profile & settings** expander holds the theme switch,
+  password change and sign-out actions.
 - **Sign in** — sessions survive page refreshes: tokens are mirrored into browser
   cookies and restored automatically on reload. *Sign out* clears them everywhere.
 - **Chat** — ChatGPT-style composer. The `＋` popover selects provider, model and
